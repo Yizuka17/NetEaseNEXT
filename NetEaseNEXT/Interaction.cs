@@ -50,10 +50,10 @@ public sealed partial class MainWindow
     private void UpdateWindowChrome()
     {
         var player = _view == "playing";
-        WindowChrome.Visibility = player || _fullScreen ? Visibility.Collapsed : Visibility.Visible;
+        WindowChrome.Visibility = _fullScreen ? Visibility.Collapsed : Visibility.Visible;
+        TitleBrand.Visibility = player ? Visibility.Collapsed : Visibility.Visible;
+        BackButton.IsEnabled = player || _history.Count > 0;
         TitleRow.Height = new GridLength(player || _fullScreen ? 0 : 48);
-        PlayerBackButton.Visibility = player && !_fullScreen ? Visibility.Visible : Visibility.Collapsed;
-        PlayerDragArea.Visibility = player && !_fullScreen ? Visibility.Visible : Visibility.Collapsed;
         if (AppWindow.Presenter is OverlappedPresenter presenter) presenter.SetBorderAndTitleBar(true, true);
         // DWMWCP_DEFAULT: DWM owns normal, snapped and maximized window corners.
         var cornerPreference = 0;
@@ -63,7 +63,7 @@ public sealed partial class MainWindow
             SetTitleBar(null);
             InputNonClientPointerSource.GetForWindowId(AppWindow.Id).ClearRegionRects(NonClientRegionKind.Caption);
         }
-        else SetTitleBar(player ? PlayerDragArea : TitleBar);
+        else SetTitleBar(TitleBar);
     }
     private async Task ActivateTrackAsync(Track track)
     {
@@ -156,16 +156,23 @@ public sealed partial class MainWindow
         var match = CurrentTrackInView(_playback.Current);
         if (match != null && TrackList.SelectedItem == null && !ReferenceEquals(_batchList, TrackList) &&
             (!_trackSelectionMotion.PlaybackSelection || !ReferenceEquals(_trackSelectionMotion.PlaybackItem, match))) SelectPlayingTrack(TrackList, match);
-        var belongs = match != null || _view == "programs" && _playback.Current != null && _playback.Current.PodcastId == _playlistId || _view == "playlist" && _playback.Current is { } current && _playlistTrackIds.Contains(SourceSongId(current));
-        TrackLocateButton.Visibility = !_hidden && (_view is "playlist" or "programs" or "queue" or "local-playlist") && belongs ? Visibility.Visible : Visibility.Collapsed;
+        var belongs = match != null || _playback.Current is { } current && (_view switch
+        {
+            "programs" => current.PodcastId == _playlistId,
+            "playlist" => _playlistTrackIds.Contains(SourceSongId(current)),
+            "artist" => _tracksMore && SourceSongId(current) > 0 && (current.ArtistId == _artistId || current.Artists.Any(artist => artist.Id == _artistId)),
+            _ => false
+        });
+        TrackLocateButton.Visibility = !_hidden && IsTrackLocatorView && belongs ? Visibility.Visible : Visibility.Collapsed;
         TrackLocateButton.IsEnabled = _trackLocateLoad == null && _pageLoad == null && (_view != "playlist" || !_playlistRemovals.Any(t => t.PlaylistId == _playlistId));
         QueueLocateButton.Visibility = _playback.Current != null ? Visibility.Visible : Visibility.Collapsed;
     }
+    private bool IsTrackLocatorView => _view is "playlist" or "programs" or "queue" or "local-playlist" || _view == "artist" && _artistTab == "songs";
     private CancellationTokenSource? _trackLocateLoad;
     private async void LocateCurrent_Click(object sender, RoutedEventArgs args) => await LocateCurrentAsync(_api);
     private async Task LocateCurrentAsync(ApiClient api)
     {
-        if (_hidden || _trackLocateLoad != null || _pageLoad != null || _view == "playlist" && _playlistRemovals.Any(t => t.PlaylistId == _playlistId) || _playback.Current is not { } current || _view is not ("playlist" or "programs" or "queue" or "local-playlist")) return;
+        if (_hidden || _trackLocateLoad != null || _pageLoad != null || _view == "playlist" && _playlistRemovals.Any(t => t.PlaylistId == _playlistId) || _playback.Current is not { } current || !IsTrackLocatorView) return;
         using var load = new CancellationTokenSource(); _trackLocateLoad = load;
         var route = _route; var playlist = _playlistId; var ids = _playlistTrackIds; var session = _api.Cookie;
         var sourceId = SourceSongId(current);
@@ -175,6 +182,8 @@ public sealed partial class MainWindow
         UpdateTrackLocator();
         try
         {
+            while (CurrentTrackInView(current) == null && _view == "artist" && _tracksMore && StillCurrent())
+                await LoadArtistSongsAsync(api, load.Token);
             while (CurrentTrackInView(current) == null && _view == "programs" && _tracksMore && StillCurrent())
             {
                 var offset = _offset;

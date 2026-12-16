@@ -14,7 +14,7 @@ public sealed partial class MainWindow
     {
         var id = CreditSourceId(track);
         if (id <= 0) return track;
-        var result = await api.CallCachedAsync("song_detail", new { ids = id.ToString() }, token);
+        var result = await api.CallCachedAsync("song_detail", new { ids = id.ToString() }, token).WaitAsync(token);
         token.ThrowIfCancellationRequested();
         return result.GetProperty("songs").EnumerateArray().Where(s => s.Number("id") == id).Select(Track.FromJson).FirstOrDefault() ?? track;
     }

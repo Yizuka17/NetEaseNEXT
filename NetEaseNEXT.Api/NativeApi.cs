@@ -20,6 +20,7 @@ public sealed class NativeApi : IDisposable
     private readonly SemaphoreSlim _keyGate = new(1, 1);
     private JsonElement _publicKey;
     private string _keyDevice = "";
+    private DateTimeOffset _keyExpires;
     private readonly string _deviceId = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
     private const string AndroidAgent = "NeteaseMusic/9.5.61.260802021928(9005061);Dalvik/2.1.0 (Linux; U; Android 12; HBN-AL00 Build/cd737a2.0)";
     public NativeApi(HttpMessageHandler? handler = null)
@@ -59,12 +60,14 @@ public sealed class NativeApi : IDisposable
             data["cookie"] = string.Join(';', result.Cookies); return JsonSerializer.SerializeToElement(data);
         }
         var body = result.Body;
-        if (ApiEndpoints.Writes.Contains(method) && (Failed(body, "data") || Failed(body, "success")))
-            throw new MusicApiException(400, body.TryGetProperty("msg", out var message) && message.ToString().Length > 0 ? message.ToString() : "操作未成功，请重试");
         if (method.StartsWith("send_", StringComparison.Ordinal) &&
             (body.TryGetProperty("blacklist", out var blacklist) && blacklist.ValueKind == JsonValueKind.Array && blacklist.GetArrayLength() > 0 || Failed(body, "data")))
             throw new MusicApiException(403, "对方当前无法接收这条私信");
-        if (method == "share_resource" && (Failed(body, "data") || Failed(body, "success"))) throw new MusicApiException(400, "发布失败，请重试");
+        if (ApiEndpoints.Writes.Contains(method) && (Failed(body, "data") || Failed(body, "success")))
+        {
+            var message = ErrorMessage(body);
+            throw new MusicApiException(400, message.Length > 0 ? message : method == "share_resource" ? "发布失败，请重试" : "操作未成功，请重试");
+        }
         return body;
     }
     public async Task PreparePublishingAsync(CancellationToken cancellation = default)
@@ -75,8 +78,13 @@ public sealed class NativeApi : IDisposable
         var token = await GetTokenAsync(timeout.Token).ConfigureAwait(false);
         if (token.Length == 0 || ApiEncryption.Xeapi("type=noresource&msg=", key)["S"].Length == 0) throw new MusicApiException(400, "发布初始化失败");
     }
+    private static string ErrorMessage(JsonElement body)
+    {
+        if (body.TryGetProperty("msg", out var message) && message.ValueKind == JsonValueKind.String && message.GetString() is { Length: > 0 } text) return text;
+        return body.TryGetProperty("message", out message) && message.ValueKind == JsonValueKind.String ? message.GetString() ?? "" : "";
+    }
     private static bool Failed(JsonElement body, string name) => body.TryGetProperty(name, out var value) &&
-        (value.ValueKind == JsonValueKind.False || value.ValueKind == JsonValueKind.Object && value.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.False);
+        (value.ValueKind == JsonValueKind.False || value.ValueKind == JsonValueKind.Object && Failed(value, "success"));
     private static string Value(object? value) => value switch { null => "", bool flag => flag ? "true" : "false", JsonElement e when e.ValueKind is JsonValueKind.True or JsonValueKind.False => e.GetBoolean() ? "true" : "false", _ => Convert.ToString(value, CultureInfo.InvariantCulture) ?? "" };
     private static Dictionary<string, string> Cookies(string value)
     {
@@ -101,14 +109,21 @@ public sealed class NativeApi : IDisposable
             ["requestId"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + "_" + RandomNumberGenerator.GetInt32(1000).ToString("000")
         };
         var playRecord = spec.Path == "/api/feedback/weblog";
-        if (playRecord) header["os"] = "osx";
+        if (playRecord)
+        {
+            header["os"] = "osx";
+            header["osver"] = "15.5";
+            header["appver"] = "3.1.10.5100";
+            header["channel"] = "netease";
+        }
         foreach (var name in new[] { "MUSIC_U", "MUSIC_A", "NMTID" }) if (cookies.TryGetValue(name, out var v)) header[name] = v;
         var data = new Dictionary<string, object?>(spec.Data) { ["e_r"] = false };
         var token = spec.CheckToken ? await GetTokenAsync(ct).ConfigureAwait(false) : "";
         var domain = playRecord ? "https://clientlog.music.163.com" : spec.Crypto == "weapi" ? "https://music.163.com" : spec.Crypto == "xeapi" ? "https://interface3.music.163.com" : "https://interfacepc.music.163.com";
         var path = "/" + spec.Crypto + "/" + spec.Path[5..];
         using var request = new HttpRequestMessage(HttpMethod.Post, domain + path);
-        request.Headers.TryAddWithoutValidation("User-Agent", spec.Crypto == "weapi" ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36" : AndroidAgent);
+        request.Headers.TryAddWithoutValidation("User-Agent", playRecord ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36"
+            : spec.Crypto == "weapi" ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36" : AndroidAgent);
         Dictionary<string, string> encrypted;
         if (spec.Crypto == "weapi")
         {
@@ -119,8 +134,10 @@ public sealed class NativeApi : IDisposable
         else if (spec.Crypto == "xeapi")
         {
             var publicKey = await GetPublicKeyAsync(device, ct).ConfigureAwait(false);
-            cookies["deviceId"] = device; cookies["sDeviceId"] = device; cookies["os"] = "android"; cookies["osver"] = "16"; cookies["appver"] = "9.5.61";
-            foreach (var pair in new Dictionary<string, string> { ["X-Client-Enc-State"] = "ENCRYPTED", ["x-aeapi"] = "true", ["x-deviceid"] = device, ["x-sdeviceid"] = device, ["x-os"] = "android", ["x-osver"] = "16", ["x-appver"] = "9.5.61", ["x-buildver"] = Value(header["buildver"]) }) request.Headers.TryAddWithoutValidation(pair.Key, pair.Value);
+            var secondaryDevice = C("sDeviceId", device);
+            var build = C("buildver", Value(header["buildver"]));
+            cookies["deviceId"] = device; cookies["sDeviceId"] = secondaryDevice; cookies["os"] = "android"; cookies["osver"] = "16"; cookies["appver"] = "9.5.61"; cookies["buildver"] = build;
+            foreach (var pair in new Dictionary<string, string> { ["X-Client-Enc-State"] = "ENCRYPTED", ["x-aeapi"] = "true", ["x-deviceid"] = device, ["x-sdeviceid"] = secondaryDevice, ["x-os"] = "android", ["x-osver"] = "16", ["x-appver"] = "9.5.61", ["x-buildver"] = build }) request.Headers.TryAddWithoutValidation(pair.Key, pair.Value);
             if (C("MUSIC_U").Length > 0) request.Headers.TryAddWithoutValidation("x-music-u", C("MUSIC_U"));
             request.Headers.TryAddWithoutValidation("Cookie", string.Join("; ", cookies.Select(p => p.Key + "=" + Uri.EscapeDataString(p.Value))));
             data.Remove("e_r");
@@ -136,6 +153,7 @@ public sealed class NativeApi : IDisposable
         }
         if (token.Length > 0 && spec.Crypto != "eapi") request.Headers.TryAddWithoutValidation("X-antiCheatToken", token);
         request.Content = new FormUrlEncodedContent(encrypted);
+        if (spec.Crypto == "xeapi") request.Content.Headers.ContentType!.CharSet = "utf-8";
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         var bytes = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
         JsonElement body;
@@ -179,7 +197,7 @@ public sealed class NativeApi : IDisposable
         await _keyGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            if (_publicKey.ValueKind == JsonValueKind.Object && _keyDevice == deviceId) return _publicKey;
+            if (_publicKey.ValueKind == JsonValueKind.Object && _keyDevice == deviceId && DateTimeOffset.UtcNow < _keyExpires) return _publicKey;
             var nonce = string.Concat(Enumerable.Range(0, 16).Select(_ => RandomNumberGenerator.GetInt32(10)));
             var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
             using var request = new HttpRequestMessage(HttpMethod.Post, "https://interface.music.163.com/api/bsr/sk/get");
@@ -193,6 +211,7 @@ public sealed class NativeApi : IDisposable
             if (!CryptographicOperations.FixedTimeEquals(expected, actual)) throw new CryptographicException("接口密钥签名不匹配");
             _publicKey = ApiEncryption.DecodeKey(data.GetProperty("encryptedData").GetString()!);
             _keyDevice = deviceId;
+            _keyExpires = DateTimeOffset.UtcNow.AddMinutes(5);
             return _publicKey;
         }
         finally { _keyGate.Release(); }

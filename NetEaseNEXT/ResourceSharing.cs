@@ -205,9 +205,9 @@ public sealed partial class MainWindow
         using var load = new CancellationTokenSource(); _resourceShareLoad = load; var session = _api.Cookie; var sending = false;
         dialog.PrimaryButtonClick += async (_, args) =>
         {
-            if (sending || load.IsCancellationRequested || _api.Cookie != session) { args.Cancel = true; return; }
+            if (sending) { args.Cancel = true; return; }
             sending = true; dialog.IsPrimaryButtonEnabled = false; var deferral = args.GetDeferral();
-            try { await _api.CallAsync("share_resource", new { type = resource.Kind, id = resource.Id.ToString(), msg = input.Text.Trim() }, load.Token); }
+            try { await _api.PublishEventAsync(resource.Kind, resource.Id, input.Text.Trim(), session, load.Token); }
             catch (Exception ex) { args.Cancel = true; error.Text = ex is OperationCanceledException ? "发布已取消" : ex.Message; }
             finally { sending = false; dialog.IsPrimaryButtonEnabled = true; deferral.Complete(); }
         };

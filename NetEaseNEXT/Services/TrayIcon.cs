@@ -19,6 +19,7 @@ public sealed class TrayIcon : IDisposable
     private WinUITrayMenu? _menu;
     private readonly SettingsStore _settings;
     private readonly Action<FrameworkElement> _typography;
+    private readonly Func<CornerRadius> _menuCorners;
     private bool _disposed;
     internal WinUITrayMenu? Menu => _menu;
     internal string IconPath => _iconPath;
@@ -39,9 +40,9 @@ public sealed class TrayIcon : IDisposable
     public event Action? Exit;
     public event Action? ThemeChanged;
     public event Action? FontsChanged;
-    public TrayIcon(nint window, SettingsStore settings, Action<FrameworkElement> typography)
+    public TrayIcon(nint window, SettingsStore settings, Action<FrameworkElement> typography, Func<CornerRadius> menuCorners)
     {
-        _settings = settings; _typography = typography;
+        _settings = settings; _typography = typography; _menuCorners = menuCorners;
         _window = window; _proc = WndProc; _dispatcher = DispatcherQueue.GetForCurrentThread();
         _iconPath = ShellAppearance.IconPath();
         _icon = LoadImage(0, _iconPath, 1, 32, 32, 0x10);
@@ -78,7 +79,7 @@ public sealed class TrayIcon : IDisposable
         LastCommand = 0;
         using var menu = new WinUITrayMenu(_settings, _typography);
         _menu = menu;
-        try { LastCommand = await menu.ShowAsync(_window, point, theme); }
+        try { LastCommand = await menu.ShowAsync(_window, point, theme, _menuCorners()); }
         catch (Exception ex) { Log.Write(ex); }
         finally { _menu = null; }
         if (!_disposed)

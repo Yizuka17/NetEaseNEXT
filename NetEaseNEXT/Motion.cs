@@ -21,7 +21,6 @@ public sealed partial class MainWindow
         var enabled = PlayerAnimationEnabled;
         if (_configuredMotionEnabled == enabled) return;
         _configuredMotionEnabled = enabled;
-        LocalCoverParallax.VerticalShift = PlaylistCoverParallax.VerticalShift = enabled ? 16 : 0;
         QueueGlyph.OpacityTransition = enabled ? new ScalarTransition { Duration = TimeSpan.FromMilliseconds(120) } : null;
         ConfigureSurfaceTransitions(SettingsPanel, enabled);
         SetBackIconMotion(enabled);
@@ -69,9 +68,7 @@ public sealed partial class MainWindow
     private void SetBackIconMotion(bool enabled)
     {
         BackAnimatedIcon.Source = enabled ? new AnimatedBackVisualSource() : null;
-        PlayerBackAnimatedIcon.Source = enabled ? new AnimatedBackVisualSource() : null;
         AnimatedIcon.SetState(BackAnimatedIcon, "Normal");
-        AnimatedIcon.SetState(PlayerBackAnimatedIcon, "Normal");
     }
     private void Action_PointerEntered(object sender, PointerRoutedEventArgs args)
     {
@@ -114,7 +111,7 @@ public sealed partial class MainWindow
     }
     private void BounceActionIcon(Button button)
     {
-        if (button == BackButton || button == PlayerBackButton || button == AccountButton) return;
+        if (button == BackButton || button == AccountButton) return;
         if (ActionIcon(button) is not { } icon || !PlayerAnimationEnabled || _hidden) return;
         _jumpingIcons.Add(icon);
         if (button == PlayPauseButton) FluentMotion.Sink(icon);
@@ -242,7 +239,7 @@ public sealed partial class MainWindow
     }
     private void SetCoverFeedback(FrameworkElement element, float scale)
     {
-        if (element == BackButton || element == PlayerBackButton || element == AccountButton || element == PlayPauseButton) return;
+        if (element == BackButton || element == AccountButton || element == PlayPauseButton) return;
         if (!PlayerAnimationEnabled) { ResetCoverFeedback(element); return; }
         _feedbackCovers.Add(element);
         var visual = ElementCompositionPreview.GetElementVisual(element);

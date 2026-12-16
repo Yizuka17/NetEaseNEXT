@@ -13,11 +13,25 @@ namespace NetEaseNEXT;
 public sealed partial class MainWindow
 {
     private bool _pageInterrupted, _pageWasAppend;
+    private bool CanUseSidebar => _ready && !_selectingNav && (!_runningSmokeTest || _interactiveMotionPreview);
     private async void Navigation_Changed(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (!_ready || _selectingNav || _runningSmokeTest && !_interactiveMotionPreview) return;
-        if (args.IsSettingsSelected) await NavigateAsync("settings");
-        else if (args.SelectedItem is NavigationViewItem item && item.Tag is string view) await NavigateAsync(view);
+        if (!CanUseSidebar) return;
+        var view = args.IsSettingsSelected ? "settings" : (args.SelectedItem as NavigationViewItem)?.Tag as string;
+        if (view != null && view != _view) await NavigateAsync(view);
+    }
+    private void Navigation_Invoked(NavigationView sender, NavigationViewItemInvokedEventArgs args) =>
+        OpenSidebarTarget(args.IsSettingsInvoked ? "settings" : (args.InvokedItemContainer as NavigationViewItem)?.Tag as string);
+    private void OpenSidebarTarget(string? view)
+    {
+        if (!CanUseSidebar || view == null || view == _view) return;
+        var route = _route;
+        // An invocation of the selected item has no SelectionChanged event.
+        // Let a normal selection change finish before handling that case.
+        DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (CanUseSidebar && ReferenceEquals(route, _route) && view != _view) await NavigateAsync(view);
+        });
     }
     private async Task NavigateAsync(string view, bool remember = true, bool backward = false, string cover = "")
     {
@@ -40,16 +54,15 @@ public sealed partial class MainWindow
         _pageInterrupted = false;
         StopLocalMonitoring();
         _lyricFollowTimer.Stop();
-        _playlistQueueLoad?.Cancel(); _trackLocateLoad?.Cancel(); _pageLoad?.Cancel(); _lyricsLoad?.Cancel(); _coverLoad?.Cancel();
+        _playlistQueueLoad?.Cancel(); _trackLocateLoad?.Cancel(); _pageLoad?.Cancel(); _lyricsLoad?.Cancel(); _coverLoad?.Cancel(); _metadataWarmLoad?.Cancel();
         EndTrackBatch(); ResetTrackGesture();
         if (_fullScreen && view != "playing") SetFullScreen(false);
         if (view != _view && (view == "playing" || _view == "playing"))
             PrepareCoverTransition("PlayerCover", view == "playing" ? MiniCover : LargeCover);
-        if (remember && _route != null && (_route.View != view || view is "albums" or "album" or "playlist" or "search" or "conversation" or "local-playlist"))
+        if (remember && _route != null && (_route.View != view || view is "albums" or "album" or "playlist" or "search" or "conversation" or "local-playlist" || view == "artist" && _route.ArtistId != _artistId))
             _history.Push(_route with { Cover = _view is "playlist" or "album" or "programs" ? Artwork.GetUri(PlaylistDetailCover) : _view == "artist" ? Artwork.GetUri(ArtistCover) : _route.Cover });
         if (cover.Length == 0 && expectedCover) cover = _navigationCoverUri ?? "";
         var route = _route = new(view, _playlistId, _artistId, _peerId, _playlistName, _query, _linkedResource, _localPlaylistId, cover);
-        BackButton.IsEnabled = _history.Count > 0 || _fullScreen;
         _view = view; _offset = 0; _socialCursor = -1;
         ConfigureSocialRefresh();
         ResetPageFooters(); ClearAlbumDetails();
@@ -65,7 +78,7 @@ public sealed partial class MainWindow
         Playlists.Clear(); Tracks.Clear(); Catalog.Clear(); SocialItems.Clear();
         _lyrics.Clear(); LyricsList.ItemsSource = null; _lyricId = 0; Artwork.SetUri(LargeCover, ""); BlurredCover.Source = null;
         Notice.IsOpen = false; EmptyPanel.Visibility = Visibility.Collapsed;
-        RestoreArtistContent();
+        if (view != "artist") RestoreArtistContent();
         BrowsePanel.Visibility = CatalogPanel.Visibility = TracksPanel.Visibility = SettingsPanel.Visibility = PlayingPanel.Visibility = SocialPanel.Visibility = ArtistPanel.Visibility = DownloadsPanel.Visibility = LocalLibraryPanel.Visibility = Visibility.Collapsed;
         LocalToolbar.Visibility = view == "local-playlist" ? Visibility.Visible : Visibility.Collapsed;
         if (view == "local-playlist") PrepareLocalPlaylistHeader(_localPlaylistId);
@@ -73,7 +86,7 @@ public sealed partial class MainWindow
         _tracksMore = _catalogMore = _socialMore = _playlistsMore = false;
         Nav.Visibility = view == "playing" ? Visibility.Collapsed : Visibility.Visible;
         UpdateWindowChrome();
-        MovePlayerControls(view == "playing"); QueueSurface.Hide(); _queueSurfaceOpen = false; QueuePane.Visibility = Visibility.Collapsed; QueueList.ItemsSource = null; QueueGlyph.Opacity = 1;
+        CloseQueue(); MovePlayerControls(view == "playing");
         UpdateTimer();
         UpdateLayout();
         PlaylistDetails.Visibility = view is "playlist" or "album" or "programs" ? Visibility.Visible : Visibility.Collapsed;
@@ -238,7 +251,8 @@ public sealed partial class MainWindow
                 case "events": case "messages": case "private": case "conversation": if (RequireLogin()) await LoadSocialAsync(load.Token); break;
             }
             if (_view is not ("playing" or "settings" or "artist" or "local" or "local-playlist" or "downloads") && Playlists.Count + Tracks.Count + Catalog.Count + SocialItems.Count == 0 && EmptyPanel.Visibility != Visibility.Visible) ShowEmpty("暂无内容", _view == "queue" ? "发现" : "重试");
-            if (!_hidden && Tracks.Count > 0 && _view is "playlist" or "album" or "search" or "artist" or "queue") { _ = _playback.WarmAsync(Tracks); WarmVisibleMetadata(); }
+            if (!load.IsCancellationRequested && !_hidden && Tracks.Count > 0 && _view is "playlist" or "album" or "search" or "queue")
+            { _ = _playback.WarmAsync(Tracks); WarmVisibleMetadata(); }
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

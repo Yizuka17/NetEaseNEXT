@@ -36,13 +36,13 @@ public sealed partial class MainWindow
             var popup = VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Single(p => menu ? p.Child is MenuFlyoutPresenter : p.Child is FlyoutPresenter);
             var presenter = (Control)popup.Child;
             SystemBackdrop? Backdrop() => _rowContextMenu is { IsOpen: true } rowMenu ? rowMenu.SystemBackdrop : _activeFlyout?.SystemBackdrop;
-            await Wait(() => Backdrop() is AdjustableBackdrop { NativeProfileReady: true });
-            var backdrop = Backdrop() as AdjustableBackdrop ?? throw new InvalidOperationException("No active native material");
-            check(name + " has an attached native acrylic controller and translucent content", backdrop.Kind == "Acrylic" && presenter.Background is SolidColorBrush { Color.A: < 255 }, new { main = _settings.Backdrop, theme = Root.ActualTheme.ToString(), backdrop.Kind, backdrop.AppliedProfile, backdrop.AppliedColors });
+            if (menu) await Wait(() => Backdrop() is AdjustableBackdrop { NativeProfileReady: true });
+            var backdrop = Backdrop() as AdjustableBackdrop;
+            check(name + " uses acrylic", menu ? backdrop?.Kind == "Acrylic" && presenter.Background is SolidColorBrush { Color.A: < 255 } : popup.ShouldConstrainToRootBounds && presenter.Background is AcrylicBrush, new { main = _settings.Backdrop, theme = Root.ActualTheme.ToString(), kind = backdrop?.Kind });
             await Record(name);
             popup.IsOpen = false;
-            await Wait(() => !presenter.IsLoaded && !backdrop.NativeProfileReady);
-            check(name + " releases its material on close", !backdrop.NativeProfileReady, null);
+            await Wait(() => !presenter.IsLoaded && backdrop?.NativeProfileReady != true);
+            check(name + " releases its material on close", backdrop?.NativeProfileReady != true, null);
         }
         try
         {

@@ -20,6 +20,9 @@ public static class ApiEndpoints
             case "song_play_record":
                 if (!long.TryParse(S("id"), out var playedId) || playedId <= 0) throw new ArgumentException("无效的歌曲 ID");
                 var source = long.TryParse(S("sourceid"), out var sourceId) && sourceId > 0 ? sourceId : 0;
+                var seconds = N("time");
+                if (seconds > 0)
+                    return R("/api/feedback/weblog", new { logs = ApiEncryption.Json(new[] { new { action = "play", json = new { id = playedId, type = "song", time = seconds, end = "playend", download = 0, wifi = 0, source = "list", sourceId = source.ToString(System.Globalization.CultureInfo.InvariantCulture), mainsite = "1", mainsiteWeb = "1", content = "id=" + source } } }) });
                 return R("/api/feedback/weblog", new { logs = ApiEncryption.Json(new[] { new { action = "startplay", json = new { id = playedId, type = "song", mainsite = "1", mainsiteWeb = "1", content = "id=" + source } } }) });
             case "record_recent_song": return R("/api/play-record/song/list", new { limit = V("limit", 100) }, "weapi");
             case "cloudsearch": return R("/api/cloudsearch/pc", new { s = V("keywords"), type = N("type") == 0 ? 1 : N("type"), limit = V("limit", 30), offset = V("offset", 0), total = true });

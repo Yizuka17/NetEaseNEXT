@@ -33,36 +33,27 @@ public sealed partial class MainWindow
     }
     private async Task LoadArtistAsync(CancellationToken ct)
     {
-        if (_artistHeaderId != _artistId || !_artistHeaderReady)
-        {
-            var data = await _api.CallAsync("artists", new { id = _artistId }, ct); ct.ThrowIfCancellationRequested();
-            var artist = Object(data, "artist"); _artistHeaderId = _artistId; _artistHeaderReady = true;
-            ArtistName.Text = FirstText(artist.Text("name"), _playlistName);
-            ArtistAlias.Text = artist.TryGetProperty("alias", out var alias) && alias.ValueKind == JsonValueKind.Array ? string.Join(" / ", alias.EnumerateArray().Select(a => a.GetString())) : "";
-            ArtistSongCount.Text = "单曲数：" + artist.Number("musicSize"); ArtistAlbumCount.Text = "专辑数：" + artist.Number("albumSize");
-            Artwork.SetUri(ArtistCover, FirstText(artist.Text("picUrl"), artist.Text("cover")));
-            ArtistBio.Text = artist.Text("briefDesc");
-        }
+        var header = _artistHeaderReady && _artistHeaderId == _artistId ? Task.CompletedTask : LoadArtistHeaderAsync(ct);
+        await Task.WhenAll(header, LoadArtistTabAsync(ct));
+    }
+    private async Task LoadArtistHeaderAsync(CancellationToken ct)
+    {
+        var data = await _api.CallCachedAsync("artists", new { id = _artistId }, ct); ct.ThrowIfCancellationRequested();
+        var artist = Object(data, "artist"); _artistHeaderId = _artistId; _artistHeaderReady = true;
+        ArtistName.Text = FirstText(artist.Text("name"), _playlistName);
+        ArtistAlias.Text = artist.TryGetProperty("alias", out var alias) && alias.ValueKind == JsonValueKind.Array ? string.Join(" / ", alias.EnumerateArray().Select(a => a.GetString())) : "";
+        if (ArtistSongCount.Text.Length == 0) ArtistSongCount.Text = "单曲数：" + artist.Number("musicSize");
+        ArtistAlbumCount.Text = "专辑数：" + artist.Number("albumSize");
+        Artwork.SetUri(ArtistCover, FirstText(artist.Text("picUrl"), artist.Text("cover"), Artwork.GetUri(ArtistCover)));
+    }
+    private async Task LoadArtistTabAsync(CancellationToken ct)
+    {
         ArtistSongSort.Visibility = _artistTab == "songs" ? Visibility.Visible : Visibility.Collapsed;
         if (_artistTab == "songs")
         {
             // Stabilize the visual parent before rows start their artwork requests.
             HostArtistContent(TracksPanel);
-            var songs = await _api.CallAsync("artist_songs", new { id = _artistId, order = _artistOrder, limit = 100, offset = _offset }, ct); ct.ThrowIfCancellationRequested();
-            var tracks = songs.GetProperty("songs").EnumerateArray().Select(Track.FromJson).ToList();
-            var missing = tracks.Where(t => t.Cover.Length == 0).Select(t => t.Id).ToArray();
-            if (missing.Length > 0)
-            {
-                var details = await _api.CallAsync("song_detail", new { ids = string.Join(',', missing) }, ct); ct.ThrowIfCancellationRequested();
-                var replacements = details.GetProperty("songs").EnumerateArray().Select(Track.FromJson).ToDictionary(t => t.Id);
-                tracks = tracks.Select(t => replacements.GetValueOrDefault(t.Id, t)).ToList();
-            }
-            var known = Tracks.Select(t => t.Id).ToHashSet(); foreach (var track in tracks) if (known.Add(track.Id)) Tracks.Add(track);
-            _offset += tracks.Count;
-            var total = songs.Number("total");
-            if (total > 0) ArtistSongCount.Text = "单曲数：" + total;
-            TrackCount.Text = $"{(total > 0 ? total : Tracks.Count)} 首";
-            _tracksMore = HasNextPage(songs, tracks.Count, 100) && (total <= 0 || _offset < total);
+            await LoadArtistSongsAsync(_api, ct);
         }
         else if (_artistTab is "albums" or "mvs")
         {
@@ -81,10 +72,36 @@ public sealed partial class MainWindow
             ArtistBio.Text = string.Join("\n\n", sections.Where(s => s.Length > 0)); ArtistBioScroll.Visibility = Visibility.Visible;
         }
     }
+    private async Task LoadArtistSongsAsync(ApiClient api, CancellationToken ct)
+    {
+        var songs = await api.CallCachedAsync("artist_songs", new { id = _artistId, order = _artistOrder, limit = 100, offset = _offset }, ct);
+        ct.ThrowIfCancellationRequested();
+        var tracks = songs.GetProperty("songs").EnumerateArray().Select(Track.FromJson).ToArray();
+        if (tracks.Any(t => t.Cover.Length == 0))
+        {
+            try
+            {
+                var details = await api.CallCachedAsync("song_detail", new { ids = string.Join(',', tracks.Where(t => t.Cover.Length == 0).Select(t => t.Id)) }, ct);
+                ct.ThrowIfCancellationRequested();
+                var replacements = details.GetProperty("songs").EnumerateArray().Select(Track.FromJson).DistinctBy(t => t.Id).ToDictionary(t => t.Id);
+                tracks = tracks.Select(t => replacements.GetValueOrDefault(t.Id, t)).ToArray();
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { Log.Write(ex); }
+        }
+        ct.ThrowIfCancellationRequested();
+        var known = Tracks.Select(t => t.Id).ToHashSet();
+        foreach (var track in tracks) if (known.Add(track.Id)) Tracks.Add(track);
+        _offset += tracks.Length;
+        var total = songs.Number("total");
+        if (total > 0) ArtistSongCount.Text = "单曲数：" + total;
+        TrackCount.Text = $"{(total > 0 ? total : Tracks.Count)} 首";
+        _tracksMore = tracks.Length > 0 && HasNextPage(songs, tracks.Length, 100) && (total <= 0 || _offset < total);
+    }
     private async void ArtistTab_Click(object sender, RoutedEventArgs args)
     {
         if (_view != "artist" || (sender as FrameworkElement)?.Tag is not string tab) return;
         if (tab == _artistTab && _pageLoad == null) return;
+        _trackLocateLoad?.Cancel(); _playlistQueueLoad?.Cancel();
         _artistTab = tab; _offset = 0; _tracksMore = _catalogMore = false; ResetPageFooters(); Catalog.Clear(); Tracks.Clear(); await LoadPageAsync(false);
     }
     private async void ArtistSongSort_Changed(object sender, SelectionChangedEventArgs args)
@@ -92,6 +109,7 @@ public sealed partial class MainWindow
         if (!_ready || _changingArtistSort || _view != "artist" || _artistTab != "songs") return;
         var order = ArtistSongSort.SelectedIndex == 1 ? "time" : "hot";
         if (order == _artistOrder) return;
+        _trackLocateLoad?.Cancel(); _playlistQueueLoad?.Cancel();
         _artistOrder = order; _offset = 0; _tracksMore = false; ResetPageFooters(); Tracks.Clear(); await LoadPageAsync(false);
     }
     private async Task<List<Track>> GetArtistPlaybackContextAsync(List<Track> context)

@@ -14,21 +14,30 @@ internal sealed class WinUITrayMenu(SettingsStore settings, Action<FrameworkElem
     private readonly List<MenuFlyoutItem> _commands = [];
     private bool _ready;
     internal nint Owner => _window?.Handle ?? 0;
+    internal SizeInt32 ClientSize => _window?.ClientSize ?? default;
+    internal RectInt32 ClientBoundsInWindow => _window?.ClientBoundsInWindow ?? default;
     internal bool IsTracking => _ready && !_completion.Task.IsCompleted;
     internal MenuFlyoutPresenter? Presenter { get; private set; }
     internal AdjustableBackdrop? Backdrop => _window?.SystemBackdrop as AdjustableBackdrop;
-    internal async Task<int> ShowAsync(nint parent, PointInt32 point, ElementTheme theme)
+    internal async Task<int> ShowAsync(nint parent, PointInt32 point, ElementTheme theme, CornerRadius corners)
     {
         var window = _window = new(parent, theme) { Title = "NetEaseNEXT 托盘菜单" };
         window.SetCloaked(true);
-        var presenter = Presenter = new MenuFlyoutPresenter { RequestedTheme = theme, Width = 256, CornerRadius = new(0), BorderThickness = new(0), IsDefaultShadowEnabled = false };
+        var presenter = Presenter = new MenuFlyoutPresenter
+        {
+            RequestedTheme = theme, MinWidth = 160, Padding = new Thickness(4, 3, 4, 3), CornerRadius = corners,
+            BorderThickness = new(0), IsDefaultShadowEnabled = false, UseLayoutRounding = true
+        };
         var value = settings.UsesSystemMaterial("Acrylic") ? AdjustableBackdrop.DefaultTransparency : AdjustableBackdrop.Normalize(settings.AcrylicTransparency);
         var alpha = (byte)Math.Round(24 + 231 * Math.Max(0, 1 - value / AdjustableBackdrop.DefaultTransparency));
         var shade = (byte)(theme == ElementTheme.Dark ? 44 : 249);
         presenter.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(alpha, shade, shade, shade));
         void Add(string label, string glyph, int command)
         {
-            var item = new MenuFlyoutItem { Text = label, Icon = IconFonts.Create(glyph), MinHeight = 44 };
+            var item = new MenuFlyoutItem
+            {
+                Text = label, Icon = IconFonts.Create(glyph), MinHeight = 40, Padding = new Thickness(11, 5, 11, 5)
+            };
             item.Click += (_, _) => _completion.TrySetResult(command);
             presenter.Items.Add(item); _commands.Add(item);
         }
@@ -51,15 +60,23 @@ internal sealed class WinUITrayMenu(SettingsStore settings, Action<FrameworkElem
         window.SystemBackdrop = new AdjustableBackdrop("Acrylic", settings.AcrylicTransparency, settings.UsesSystemMaterial("Acrylic"), theme, transient: true);
         window.Activated += (_, args) => { if (_ready && args.WindowActivationState == WindowActivationState.Deactivated) Dismiss(); };
         window.Closed += (_, _) => Dismiss();
-        window.Place(new(256, 210), point, true);
+        window.Place(new(160, 170), point, true);
         window.Activate();
         var deadline = Environment.TickCount64 + 2000;
         while (!window.IsClosed && (!presenter.IsLoaded || Backdrop?.NativeProfileReady != true) && Environment.TickCount64 < deadline) await Task.Delay(20);
         if (!_completion.Task.IsCompleted)
         {
-            presenter.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
             var scale = presenter.XamlRoot?.RasterizationScale ?? 1;
-            window.Place(new((int)Math.Ceiling(256 * scale), (int)Math.Ceiling(presenter.DesiredSize.Height * scale)), point, true);
+            presenter.Measure(new(double.PositiveInfinity, double.PositiveInfinity));
+            var size = presenter.DesiredSize;
+            window.Place(new((int)Math.Ceiling(size.Width * scale), (int)Math.Ceiling(size.Height * scale)), point, true);
+            // The client resize is queued by WinUI. Keep the short initial
+            // viewport hidden until its layout has caught up with the new bounds.
+            var layoutDeadline = Environment.TickCount64 + 250;
+            while (!_completion.Task.IsCompleted && (Math.Abs(presenter.ActualWidth - size.Width) > 1 || Math.Abs(presenter.ActualHeight - size.Height) > 1) && Environment.TickCount64 < layoutDeadline)
+                await Task.Delay(16);
+            if (_completion.Task.IsCompleted) return await _completion.Task;
+            window.SetCorners(corners, scale);
             window.RevealAndActivate(); _ready = true; _commands[0].Focus(FocusState.Programmatic);
         }
         return await _completion.Task;

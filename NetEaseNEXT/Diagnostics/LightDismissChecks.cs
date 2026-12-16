@@ -72,7 +72,7 @@ public sealed partial class MainWindow
                 await NavigateAsync("settings"); Root.UpdateLayout();
                 foreach (var selector in new[] { ThemeCombo, FontWeightCombo, DownloadSourceCombo })
                 {
-                    check(theme + " selector material is ready before opening " + selector.Name, FindDescendant<Microsoft.UI.Xaml.Controls.Primitives.Popup>(selector)?.SystemBackdrop is AdjustableBackdrop { Kind: "Acrylic" }, null);
+                    check(theme + " selector material is ready before opening " + selector.Name, SelectorPopup(selector) is { ShouldConstrainToRootBounds: true, SystemBackdrop: null }, null);
                     selector.IsDropDownOpen = true; await Task.Delay(180); Root.UpdateLayout();
                     var selectorBorder = VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Select(p => p.Child).Where(c => c != null).Select(c => FindDescendant<Border>(c!, b => b.Name == "PopupBorder")).FirstOrDefault(b => b != null);
                     check(theme + " selector actual popup is acrylic " + selector.Name, selectorBorder?.Background is AcrylicBrush && selectorBorder.BorderThickness == FloatingStroke, null);
@@ -88,8 +88,30 @@ public sealed partial class MainWindow
                 check(theme + " selector transparency changes across the entire slider", opacity.First() > opacity.Last() && opacity.Zip(opacity.Skip(1)).All(pair => pair.First >= pair.Second), opacity);
                 _settings.AcrylicTransparency = savedTransparency; _settings.AcrylicSystemMaterial = savedDefault; ApplyMaterial(Root.ActualTheme);
                 await NavigateAsync("playlist");
+                var size = AppWindow.Size;
+                var queue = Tracks.ToList();
+                _restoringPlayback = true;
+                try { _playback.Restore(new() { Queue = queue, CurrentId = queue[0].Id }); }
+                finally { _restoringPlayback = false; }
                 ShowQueue_Click(QueueButton, new()); await Task.Delay(200);
-                check(theme + " playback queue uses the same acrylic material", QueuePane.Background is SolidColorBrush { Color.A: < 255 } && QueuePane.BorderThickness == FloatingStroke && QueueSurface.SystemBackdrop is AdjustableBackdrop { Kind: "Acrylic", NativeProfileReady: true }, null);
+                check(theme + " playback queue uses the same acrylic material", QueuePane.Background is AcrylicBrush && QueuePane.BorderThickness == FloatingStroke && ReferenceEquals(QueuePane.XamlRoot, Root.XamlRoot), null);
+                if (theme == "Light")
+                {
+                    var height = (int)Math.Ceiling((TitleRow.ActualHeight + PlayerFooter.ActualHeight + 220) * scale) + 32;
+                    AppWindow.Resize(new(size.Width, height + 250));
+                    await Wait(() => AppWindow.Size.Height > height && QueueList.IsLoaded);
+                    await Task.Delay(150); Root.UpdateLayout();
+                    var tallPane = QueuePane.ActualHeight;
+                    AppWindow.Resize(new(size.Width, height));
+                    await Wait(() => AppWindow.Size.Height <= height + 1 && QueueList.IsLoaded);
+                    await Task.Delay(150); Root.UpdateLayout();
+                    var bounds = QueuePane.TransformToVisual(Root).TransformBounds(new(0, 0, QueuePane.ActualWidth, QueuePane.ActualHeight));
+                    check("The open queue resizes above the footer and only the list can scroll",
+                        QueuePane.Visibility == Visibility.Visible && QueuePane.ActualHeight < tallPane && bounds.Top >= TitleRow.ActualHeight - 1 && bounds.Bottom <= Root.ActualHeight - PlayerFooter.ActualHeight + 1 &&
+                        Descendants<ScrollViewer>(QueuePane).Count() == 1 && FindDescendant<ScrollViewer>(QueueList)?.ScrollableHeight > 0,
+                        new { QueuePane.Visibility, tallPane, bounds, Root.ActualHeight, footer = PlayerFooter.ActualHeight });
+                    AppWindow.Resize(size);
+                }
                 await SaveLibraryImageAsync(Root, "acrylic-queue-" + theme + ".png");
                 ShowQueue_Click(QueueButton, new()); await Task.Delay(300);
 

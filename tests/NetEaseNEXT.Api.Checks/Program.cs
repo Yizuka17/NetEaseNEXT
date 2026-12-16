@@ -30,13 +30,21 @@ using (var payload = JsonDocument.Parse(history.Data["logs"]!.ToString()!))
     var entry = payload.RootElement[0]; var song = entry.GetProperty("json");
     Check("Recent playback reports a start event without invented listening time", history.Crypto == "eapi" && entry.GetProperty("action").GetString() == "startplay" && song.GetProperty("id").GetInt64() == 42 && song.GetProperty("content").GetString() == "id=9" && !song.TryGetProperty("time", out _));
 }
+var completed = ApiEndpoints.Create("song_play_record", JsonSerializer.SerializeToElement(new { id = 42, sourceid = 9, time = 125 }));
+using (var payload = JsonDocument.Parse(completed.Data["logs"]!.ToString()!))
+{
+    var entry = payload.RootElement[0]; var song = entry.GetProperty("json");
+    Check("Completed playback uses the separate play action and measured listening time",
+        entry.GetProperty("action").GetString() == "play" && song.GetProperty("time").GetInt32() == 125 &&
+        song.GetProperty("sourceId").GetString() == "9" && song.GetProperty("end").GetString() == "playend");
+}
 try { ApiEndpoints.Create("song_play_record", JsonSerializer.SerializeToElement(new { id = -1 })); Check("Invalid playback IDs rejected", false); }
 catch (ArgumentException) { Check("Invalid playback IDs rejected", true); }
 using (var historyHandler = new HistoryHandler())
 using (var historyApi = new NativeApi(historyHandler))
 {
     await historyApi.CallAsync("song_play_record", new { id = 42 }, "MUSIC_U=history-fixture");
-    Check("Recent playback uses the official clientlog host and its OSX request header", historyHandler.Host == "clientlog.music.163.com" && historyHandler.Path == "/eapi/feedback/weblog" && historyHandler.Cookie.Contains("os=osx") && historyHandler.Cookie.Contains("MUSIC_U=history-fixture"));
+    Check("Recent playback uses the official clientlog host and a consistent desktop client profile", historyHandler.Host == "clientlog.music.163.com" && historyHandler.Path == "/eapi/feedback/weblog" && historyHandler.Cookie.Contains("os=osx") && historyHandler.Cookie.Contains("appver=3.1.10.5100") && historyHandler.Cookie.Contains("MUSIC_U=history-fixture"));
 }
 using (var api = new NativeApi())
 {

@@ -20,13 +20,20 @@ public sealed class ApiClient : IDisposable
     internal int RequestCount => Volatile.Read(ref _requestCount);
     internal bool IsFixture => _fixture != null;
     internal event Action? SessionChanged;
-    internal Task<JsonElement> RecordPlaybackAsync(long id, long sourceId, string cookie, CancellationToken token)
+    internal Task<JsonElement> RecordPlaybackAsync(long id, long sourceId, int seconds, string cookie, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         if (cookie.Length == 0 || Cookie != cookie) throw new OperationCanceledException(token);
         Interlocked.Increment(ref _requestCount);
-        var query = new { id, sourceid = sourceId };
+        var query = new { id, sourceid = sourceId, time = seconds };
         return _fixture != null ? _fixture("song_play_record", JsonSerializer.SerializeToElement(query), token) : _native.CallAsync("song_play_record", query, cookie, token);
+    }
+    internal async Task PublishEventAsync(string type, long id, string message, string session, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (!HasSession || Cookie != session) throw new InvalidOperationException("登录状态已变化，请重新打开发布窗口");
+        var body = await CallAsync("share_resource", new { type, id = id > 0 ? id.ToString(System.Globalization.CultureInfo.InvariantCulture) : "", msg = message }, token);
+        if (body.Number("code") != 200) throw new MusicApiException(400, "发布失败，请重试");
     }
     private int _profileRequestCount;
     internal int ProfileRequestCount => Volatile.Read(ref _profileRequestCount);

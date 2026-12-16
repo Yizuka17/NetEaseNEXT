@@ -33,10 +33,13 @@ public static class Artwork
     public static string CacheDirectory { get; set; } = SettingsStore.Load().CacheDirectory;
     public static readonly DependencyProperty UriProperty = DependencyProperty.RegisterAttached("Uri", typeof(string), typeof(Artwork), new PropertyMetadata("", Changed));
     public static readonly DependencyProperty SizeProperty = DependencyProperty.RegisterAttached("Size", typeof(double), typeof(Artwork), new PropertyMetadata(96d));
+    public static readonly DependencyProperty PreserveAspectProperty = DependencyProperty.RegisterAttached("PreserveAspect", typeof(bool), typeof(Artwork), new PropertyMetadata(false));
     public static string GetUri(DependencyObject obj) => (string)obj.GetValue(UriProperty);
     public static void SetUri(DependencyObject obj, string value) => obj.SetValue(UriProperty, value);
     public static double GetSize(DependencyObject obj) => (double)obj.GetValue(SizeProperty);
     public static void SetSize(DependencyObject obj, double value) => obj.SetValue(SizeProperty, value);
+    public static bool GetPreserveAspect(DependencyObject obj) => (bool)obj.GetValue(PreserveAspectProperty);
+    public static void SetPreserveAspect(DependencyObject obj, bool value) => obj.SetValue(PreserveAspectProperty, value);
     internal static void Seed(Image image, string uri, ImageSource source)
     {
         if (!MatchesContext(image, uri)) return;
@@ -125,7 +128,9 @@ public static class Artwork
             var uri = GetUri(image);
             if (BoundCover(image) is { } expected && uri != expected) return;
             var size = (int)Math.Ceiling(GetSize(image) * (image.XamlRoot?.RasterizationScale ?? 1));
-            var key = CacheDirectory + ":" + CacheIdentity(uri, size) + ":" + size;
+            var preserveAspect = GetPreserveAspect(image);
+            var cache = CacheDirectory;
+            var key = cache + ":" + CacheIdentity(uri, size, preserveAspect) + ":" + size + ":" + preserveAspect;
             if (state.Key == key && TrySnapshot(image, uri, out _)) return;
             // Uri changes already clear stale pixels synchronously. A matching
             // cover seeded by a connected animation can stay while it is decoded.
@@ -135,12 +140,21 @@ public static class Artwork
             }
             for (var attempt = 0; attempt < 2; attempt++)
             {
-                var path = await Task.Run(() => GetFileAsync(uri, Math.Clamp(size, 64, 1600), load.Token), load.Token);
+                var path = await Task.Run(() => GetFileInDirectoryAsync(uri, Math.Clamp(size, 64, 1600), cache, load.Token, preserveAspect), load.Token);
                 load.Token.ThrowIfCancellationRequested();
                 try
                 {
-                    var bitmap = new BitmapImage { DecodePixelWidth = size, DecodePixelType = DecodePixelType.Physical };
+                    var bitmap = new BitmapImage { DecodePixelType = DecodePixelType.Physical };
                     using var stream = await (await StorageFile.GetFileFromPathAsync(path)).OpenReadAsync();
+                    if (preserveAspect)
+                    {
+                        var dimensions = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream).AsTask(load.Token);
+                        if (dimensions.OrientedPixelHeight > dimensions.OrientedPixelWidth)
+                            bitmap.DecodePixelHeight = size;
+                        else bitmap.DecodePixelWidth = size;
+                        stream.Seek(0);
+                    }
+                    else bitmap.DecodePixelWidth = size;
                     await bitmap.SetSourceAsync(stream).AsTask(load.Token);
                     load.Token.ThrowIfCancellationRequested();
                     if (_suspended || !image.IsLoaded && image.XamlRoot == null || !ReferenceEquals(state.Load, load) || GetUri(image) != uri) return;
@@ -149,7 +163,7 @@ public static class Artwork
                     Remember(key, bitmap, path); break;
                 }
                 catch (OperationCanceledException) { throw; }
-                catch when (attempt == 0) { try { File.Delete(path); } catch { } }
+                catch when (attempt == 0 && !uri.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) { try { File.Delete(path); } catch { } }
             }
         }
         catch (OperationCanceledException) { }
@@ -168,7 +182,7 @@ public static class Artwork
         Decoded[key] = (bitmap, path, bytes, ++_used); _decodedBytes += bytes;
     }
     public static Task<string> GetFileAsync(string url, int size, CancellationToken ct) => GetFileInDirectoryAsync(url, size, CacheDirectory, ct);
-    internal static async Task<string> GetFileInDirectoryAsync(string url, int size, string cacheDirectory, CancellationToken ct)
+    internal static async Task<string> GetFileInDirectoryAsync(string url, int size, string cacheDirectory, CancellationToken ct, bool preserveAspect = false)
     {
         ct.ThrowIfCancellationRequested();
         if (System.Uri.TryCreate(url, UriKind.Absolute, out var local) && local.IsFile)
@@ -178,9 +192,9 @@ public static class Artwork
             if (!file.StartsWith(allowed, StringComparison.OrdinalIgnoreCase) || !ValidImage(file)) throw new InvalidDataException("无效本地封面");
             return file;
         }
-        var request = CacheRequest(url, size);
+        var request = CacheRequest(url, size, preserveAspect);
         var directory = Path.Combine(cacheDirectory, "Artwork"); Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CacheIdentity(url, size)))) + ".img");
+        var path = Path.Combine(directory, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(CacheIdentity(url, size, preserveAspect)))) + ".img");
         if (ValidImage(path)) { Touch(path); return path; }
         Fetch fetch;
         lock (FetchLock)
@@ -206,16 +220,17 @@ public static class Artwork
             }
         }
     }
-    internal static string CacheRequest(string url, int size)
+    internal static string CacheRequest(string url, int size, bool preserveAspect = false)
     {
         if (!System.Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")) throw new InvalidDataException("无效图片");
         // Normalize NetEase's thumbnail parameter; preserve other hosts' signed URLs.
         if (!uri.Host.EndsWith(".music.126.net", StringComparison.OrdinalIgnoreCase)) return url;
         var bucket = new[] { 64, 96, 192, 320, 512, 768, 1024, 1600 }.First(s => s >= Math.Clamp(size, 64, 1600));
         var query = uri.Query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries).Where(p => !p.StartsWith("param=", StringComparison.OrdinalIgnoreCase));
-        return new UriBuilder(uri) { Scheme = "https", Port = -1, Fragment = "", Query = string.Join('&', query.Append($"param={bucket}y{bucket}")) }.Uri.AbsoluteUri;
+        var fit = preserveAspect ? 'x' : 'y';
+        return new UriBuilder(uri) { Scheme = "https", Port = -1, Fragment = "", Query = string.Join('&', query.Append($"param={bucket}{fit}{bucket}")) }.Uri.AbsoluteUri;
     }
-    internal static string CacheIdentity(string url, int size)
+    internal static string CacheIdentity(string url, int size, bool preserveAspect = false)
     {
         if (System.Uri.TryCreate(url, UriKind.Absolute, out var local) && local.IsFile)
         {
@@ -223,7 +238,7 @@ public static class Artwork
             if (!Path.GetFullPath(local.LocalPath).StartsWith(allowed, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("无效本地封面");
             return local.AbsoluteUri;
         }
-        var request = new Uri(CacheRequest(url, size));
+        var request = new Uri(CacheRequest(url, size, preserveAspect));
         // The API rotates these CDN hosts for the same immutable image path.
         return request.Host is "p1.music.126.net" or "p2.music.126.net" or "p3.music.126.net" or "p4.music.126.net"
             ? new UriBuilder(request) { Host = "p1.music.126.net" }.Uri.AbsoluteUri : request.AbsoluteUri;

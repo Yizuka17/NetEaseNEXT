@@ -103,7 +103,7 @@ public sealed partial class MainWindow
             await OpenLocalPlaylistAsync(card); await Wait(() => Artwork.IsReady(LocalPlaylistCover));
             check("Disabled animations still navigate and display the correct cover", _coverAnimationStarts == starts && _activeCoverAnimation == null && LocalPlaylistTitle.Text == first.Name, null);
             check("Disabled animations remove native collection transitions", LocalPlaylistGrid.ItemContainerTransitions.Count == 0, null);
-            check("Disabled animations stop cover parallax and retain static back icons", LocalCoverParallax.VerticalShift == 0 && PlaylistCoverParallax.VerticalShift == 0 && BackAnimatedIcon.FallbackIconSource != null, null);
+            check("Disabled animations retain the static back icon", BackAnimatedIcon.FallbackIconSource != null, null);
             var visual = ElementCompositionPreview.GetElementVisual(PageBody);
             visual.Properties.TryGetVector3("Translation", out var translation);
             check("Disabled page motion ends fully visible at its resting position", visual.Opacity == 1 && translation == System.Numerics.Vector3.Zero, null);
@@ -123,8 +123,8 @@ public sealed partial class MainWindow
             StopInterfaceMotion();
             check("A spring return can be interrupted without leaving a scaled player button", ElementCompositionPreview.GetElementVisual(PlayPauseButton).Scale == System.Numerics.Vector3.One, null);
             ConfigureInterfaceMotion();
-            check("Both playlist covers track the real scrolling list for subtle parallax", !PlayerAnimationEnabled || LocalCoverParallax.Source == TrackList && PlaylistCoverParallax.Source == TrackList && LocalCoverParallax.VerticalShift == 16 && PlaylistCoverParallax.VerticalShift == 16, null);
-            check("Back buttons use native animated vector sources", !PlayerAnimationEnabled || BackAnimatedIcon.Source != null && PlayerBackAnimatedIcon.Source != null, null);
+            check("Playlist covers retain their full artwork with animations enabled", LocalPlaylistCover.Stretch == Microsoft.UI.Xaml.Media.Stretch.Uniform && PlaylistDetailCover.Stretch == Microsoft.UI.Xaml.Media.Stretch.Uniform, null);
+            check("The shared back button uses a native animated vector source", !PlayerAnimationEnabled || BackAnimatedIcon.Source != null, null);
             await NavigateAsync("settings");
             await Wait(() => !PlayerAnimationEnabled || Descendants<Border>(SettingsPanel).Any(b => b.BackgroundTransition != null));
             check("Settings surfaces use native brush transitions", !PlayerAnimationEnabled || Descendants<Border>(SettingsPanel).Any(b => b.BackgroundTransition != null), null);

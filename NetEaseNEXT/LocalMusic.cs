@@ -279,7 +279,8 @@ public sealed partial class MainWindow
         if (_dialog != null) return;
         var name = new TextBox { Header = "歌单名称", Text = existing?.Name ?? "", MaxLength = 80, MinHeight = 44 };
         var folder = existing?.FolderPath ?? ""; var cover = existing?.CoverPath ?? "";
-        var preview = new Image { Width = 112, Height = 112, Stretch = Stretch.UniformToFill };
+        var preview = new Image { Width = 112, Height = 112, Stretch = Stretch.Uniform };
+        Artwork.SetPreserveAspect(preview, true);
         var frame = new Border { Width = 112, Height = 112, CornerRadius = new CornerRadius(8), Child = preview, Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"] };
         if (cover.Length > 0) Artwork.SetUri(preview, new Uri(cover).AbsoluteUri);
         var coverButton = new Button { Content = "选择封面", MinHeight = 44 }; var clearCover = new Button { Content = "移除封面", MinHeight = 44 };

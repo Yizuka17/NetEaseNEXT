@@ -23,30 +23,35 @@ public sealed partial class MainWindow
     private long _previousPlayingTrackId;
     private int _maxQuality;
     private int _queueReleaseVersion;
-    private bool _queueSurfaceOpen;
+    private double QueueBottom => PlayerFooter.Visibility == Visibility.Visible ? PlayerFooter.ActualHeight : 0;
+    private void UpdateQueueBounds()
+    {
+        if (QueuePane.Visibility != Visibility.Visible) return;
+        var available = Root.ActualHeight - WindowChrome.ActualHeight - 24;
+        var footer = available - QueueBottom >= 144 ? QueueBottom : 0;
+        QueuePane.Width = Math.Clamp(Root.ActualWidth - 32, 0, 400);
+        QueuePane.MaxHeight = Math.Clamp(available - footer, 0, 520);
+        QueuePane.Margin = new Thickness(0, 0, 16, footer + 16);
+    }
     private async Task ReleaseClosedQueueAsync(int version)
     {
         await Task.Delay(150);
-        if (!_hidden && !_exiting && version == _queueReleaseVersion && QueuePane.Visibility == Visibility.Collapsed) { QueueSurface.Hide(); _queueSurfaceOpen = false; QueueList.ItemsSource = null; }
+        if (version == _queueReleaseVersion && QueuePane.Visibility == Visibility.Collapsed) CloseQueue();
     }
-    private void PositionQueuePopup()
+    private void CloseQueue()
     {
-        if (!_queueSurfaceOpen) return;
-        var popup = VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).FirstOrDefault(p => p.Child is FlyoutPresenter presenter && ReferenceEquals(presenter.Content, QueuePane));
-        if (popup == null) return;
-        popup.HorizontalOffset = SnapFloatingPosition(Math.Max(8, Root.ActualWidth - QueuePane.ActualWidth - 16));
-        popup.VerticalOffset = SnapFloatingPosition(Math.Max(TitleRow.ActualHeight + 8, Root.ActualHeight - PlayerFooter.ActualHeight - QueuePane.ActualHeight - 16));
+        ++_queueReleaseVersion;
+        if (ReferenceEquals(_batchList, QueueList)) EndTrackBatch();
+        QueuePane.Visibility = Visibility.Collapsed;
+        QueueList.ItemsSource = null;
+        QueueGlyph.Opacity = 1;
     }
-    private Style FloatingPresenterStyle(double maxWidth, double maxHeight)
+    private void DismissQueueOnOutsidePress(object sender, PointerRoutedEventArgs args)
     {
-        var style = new Style(typeof(FlyoutPresenter)) { BasedOn = (Style)Application.Current.Resources["DefaultFlyoutPresenterStyle"] };
-        style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(0)));
-        style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(0)));
-        style.Setters.Add(new Setter(Control.BackgroundProperty, new SolidColorBrush(Microsoft.UI.Colors.Transparent)));
-        style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, Root.ActualTheme));
-        style.Setters.Add(new Setter(FrameworkElement.MaxWidthProperty, maxWidth));
-        style.Setters.Add(new Setter(FrameworkElement.MaxHeightProperty, maxHeight));
-        return style;
+        if (QueuePane.Visibility != Visibility.Visible || _rowContextMenu?.IsOpen == true) return;
+        for (var element = args.OriginalSource as DependencyObject; element != null; element = VisualTreeHelper.GetParent(element))
+            if (ReferenceEquals(element, QueuePane) || ReferenceEquals(element, QueueButton)) return;
+        CloseQueue();
     }
     private long _qualityTrack;
     private CancellationTokenSource? _qualityLoad;
@@ -71,14 +76,17 @@ public sealed partial class MainWindow
         QueuePane.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
         if (open)
         {
-            QueueSurface.SystemBackdrop = FloatingWindowBackdrop(QueueSurface.SystemBackdrop);
-            ApplyFloatingMaterials();
-            QueueSurface.FlyoutPresenterStyle = FloatingPresenterStyle(400, QueuePane.MaxHeight);
-            _queueSurfaceOpen = true;
-            QueueSurface.ShowAt(Root, new FlyoutShowOptions { Position = new(Root.ActualWidth - 16, Root.ActualHeight - PlayerFooter.ActualHeight - 16), Placement = FlyoutPlacementMode.TopEdgeAlignedRight });
-            QueuePane.UpdateLayout(); PositionQueuePopup();
+            CloseRowContextMenu();
+            UpdateQueueBounds(); ApplyFloatingMaterials();
+            ApplyTextFont(QueuePane, new FontFamily(_settings.FontFamily));
+            QueueCloseButton.Focus(FocusState.Programmatic);
         }
-        if (!open) _ = ReleaseClosedQueueAsync(version);
+        else
+        {
+            if (ReferenceEquals(sender, QueueCloseButton)) QueueButton.Focus(FocusState.Programmatic);
+            if (PlayerAnimationEnabled) _ = ReleaseClosedQueueAsync(version);
+            else CloseQueue();
+        }
         QueueGlyph.Opacity = open ? .65 : 1;
         if (open && _playback.Current != null)
         {
@@ -194,7 +202,7 @@ public sealed partial class MainWindow
         FullScreenIcon.Glyph = enabled ? "\uE73F" : "\uE740";
         ToolTipService.SetToolTip(FullScreenButton, enabled ? "退出全屏" : "全屏");
         AutomationProperties.SetName(FullScreenButton, enabled ? "退出全屏" : "全屏");
-        BackButton.IsEnabled = _history.Count > 0 || enabled; UpdateWindowChrome(); UpdateLayout();
+        UpdateWindowChrome(); UpdateLayout();
         if (!enabled && AppWindow.Presenter is OverlappedPresenter p) p.PreferredMinimumWidth = 900;
     }
     private async void FullScreen_Click(object sender, RoutedEventArgs args) { if (_view != "playing") await NavigateAsync("playing"); SetFullScreen(!_fullScreen); }
@@ -204,7 +212,7 @@ public sealed partial class MainWindow
         if (_eventPictureOverlay != null) { CloseEventPictures(); args.Handled = true; return; }
         if (_dialog != null) return;
         if (_batchList != null) { EndTrackBatch(); args.Handled = true; return; }
-        if (QueuePane.Visibility == Visibility.Visible) { QueueSurface.Hide(); _queueSurfaceOpen = false; QueuePane.Visibility = Visibility.Collapsed; QueueList.ItemsSource = null; }
+        if (QueuePane.Visibility == Visibility.Visible) { CloseQueue(); QueueButton.Focus(FocusState.Programmatic); }
         else if (_fullScreen) SetFullScreen(false);
         else if (_view == "playing") await GoBackAsync();
         else return;

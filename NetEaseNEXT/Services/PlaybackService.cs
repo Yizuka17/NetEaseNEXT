@@ -131,7 +131,7 @@ public sealed partial class PlaybackService : IDisposable
         { CancelNetworkRecovery(); _mediaFailed = false; _restoredPosition = TimeSpan.Zero; }
         ObserveBuffering(); UpdateTimeline(); Changed?.Invoke();
     });
-    private void OnEnded(MediaPlayer sender, object args) => Dispatch(() => { if (!ReferenceEquals(sender, _player)) return; _historySongId = 0; if (Mode == "One" && Current != null) _ = LoadAsync(Current); else _ = NextAsync(Mode is not ("Sequential" or "Reverse")); });
+    private void OnEnded(MediaPlayer sender, object args) => Dispatch(() => { if (!ReferenceEquals(sender, _player)) return; FinishHistoryPlay(); if (Mode == "One" && Current != null) _ = LoadAsync(Current); else _ = NextAsync(Mode is not ("Sequential" or "Reverse")); });
     private void OnFailed(MediaPlayer sender, MediaPlayerFailedEventArgs args) => Dispatch(() =>
     {
         if (!ReferenceEquals(sender, _player)) return;
@@ -261,7 +261,7 @@ public sealed partial class PlaybackService : IDisposable
     internal void ReleaseLocalFiles(IReadOnlySet<string> paths)
     {
         if (!(Current?.IsLocal == true && paths.Contains(Current.LocalPath)) && !(CurrentDownloadedPath is { } file && paths.Contains(file))) return;
-        _historySongId = _historyTrackId = 0;
+        _historyTrackId = 0; ResetHistoryPlay();
         CancelNetworkRecovery(); _mediaFailed = _activeStreamRemote = false;
         CurrentFileMetadata = null;
         _loadGeneration++;
@@ -272,7 +272,7 @@ public sealed partial class PlaybackService : IDisposable
     }
     internal void Restore(PlaybackSnapshot state)
     {
-        _historySongId = 0;
+        ResetHistoryPlay();
         CancelNetworkRecovery(); _mediaFailed = _activeStreamRemote = false;
         CurrentFileMetadata = null;
         _loadGeneration++;
@@ -473,6 +473,7 @@ public sealed partial class PlaybackService : IDisposable
             _player = prepared.Player; _source = prepared.Source; _localPath = null;
             prepared = null;
             _cacheRequest = null; _audioCache.ActivePath = null; Current = track; CurrentQuality = level; CurrentDownloadedPath = downloaded ? path : null; _restoredPosition = TimeSpan.Zero;
+            _historyTrial = false;
             CurrentFileMetadata = embedded;
             CancelNetworkRecovery(); _mediaFailed = _activeStreamRemote = false;
             Attach(_player); if (_desiredPlaying) _player.Play(); else _player.Pause(); _player.Volume = Math.Clamp(_settings.Volume, 0, 1);
@@ -555,8 +556,9 @@ public sealed partial class PlaybackService : IDisposable
             oldPlayer.Source = null; oldSource?.Dispose(); oldPlayer.Dispose(); DeleteLocal(oldPath);
             _cacheRequest = (uri, cachePath, info.Number("size"), info.Text("md5"));
             if (!LastPlayUsedCache && !_background) _audioCache.Start(uri, cachePath, info.Number("size"), info.Text("md5"));
+            _historyTrial = info.TryGetProperty("freeTrialInfo", out var trial) && trial.ValueKind == System.Text.Json.JsonValueKind.Object;
             RecordHistoryStart(); PublishSystemTrack(); UpdateTimeline(); Changed?.Invoke();
-            if (info.TryGetProperty("freeTrialInfo", out var trial) && trial.ValueKind == System.Text.Json.JsonValueKind.Object) Error?.Invoke("当前为试听片段，完整播放取决于账号权限。");
+            if (_historyTrial) Error?.Invoke("当前为试听片段，完整播放取决于账号权限。");
             return true;
         }
         catch (OperationCanceledException)

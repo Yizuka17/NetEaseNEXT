@@ -19,6 +19,16 @@ public sealed partial class MainWindow
         try
         {
             RestoreWindow();
+            await NavigateAsync("library");
+            var selected = Nav.SelectedItem;
+            _playlistId = 101;
+            await NavigateAsync("playlist");
+            _artistId = 301;
+            await NavigateAsync("artist");
+            check("The original sidebar entry stays selected through nested detail pages", selected is NavigationViewItem { Tag: "library" } && ReferenceEquals(selected, Nav.SelectedItem), null);
+            OpenSidebarTarget("library");
+            for (var attempt = 0; _view != "library" && attempt < 50; attempt++) await Task.Delay(20);
+            check("Invoking that already selected entry returns directly from the artist page", _view == "library", null);
             foreach (var height in new[] { 1600, 1100 })
             foreach (var mode in new[] { NavigationViewPaneDisplayMode.LeftCompact, NavigationViewPaneDisplayMode.Left })
             {

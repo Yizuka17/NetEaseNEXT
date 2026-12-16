@@ -36,6 +36,22 @@ public sealed partial class MainWindow
         try
         {
             Check("XAML root loaded", Root.IsLoaded);
+            if (Environment.GetCommandLineArgs().Contains("--playlist-layout-check"))
+            {
+                await RunPlaylistLayoutChecksAsync(Check); return;
+            }
+            if (Environment.GetCommandLineArgs().Contains("--tray-layout-check"))
+            {
+                await RunNativeMenuChecksAsync(Check, checkForeground: false); return;
+            }
+            if (Environment.GetCommandLineArgs().Contains("--unread-notice-check"))
+            {
+                await RunUnreadNoticeChecksAsync(Check); return;
+            }
+            if (Environment.GetCommandLineArgs().Contains("--acrylic-backdrop-check"))
+            {
+                await RunAcrylicBackdropChecksAsync(Check); return;
+            }
             if (Environment.GetCommandLineArgs().Contains("--comment-surface-check"))
             {
                 await RunCommentSurfaceChecksAsync(Check); return;
@@ -469,7 +485,7 @@ public sealed partial class MainWindow
             Check("Lyrics before the first timestamp also start in the center", _activeLyricIndex == 0 && Math.Abs(upcomingY - firstLyricScroll.ViewportHeight / 2) <= 6, new { upcomingY, firstLyricScroll.ViewportHeight });
             _lyrics = actualLyrics; BindLyrics(_lyrics);
             if (resumeAfterLyricCheck) _playback.Toggle();
-            Check("Player window provides native caption controls and drag area", WindowChrome.Visibility == Visibility.Collapsed && TitleRow.Height.Value == 0 && PlayerBackButton.Visibility == Visibility.Visible && PlayerDragArea.Visibility == Visibility.Visible && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { HasTitleBar: true });
+            Check("Player window provides the shared caption controls and drag area", WindowChrome.Visibility == Visibility.Visible && TitleRow.Height.Value == 0 && BackButton.IsEnabled && TitleBrand.Visibility == Visibility.Collapsed && AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter { HasTitleBar: true });
             Root.UpdateLayout();
             var coverTop = CoverColumn.TransformToVisual(PlayingPanel).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
             Check("Player cover and all controls stay within the window", coverTop >= 0 && coverTop + CoverColumn.ActualHeight <= PlayingPanel.ActualHeight + 1);
@@ -558,7 +574,7 @@ public sealed partial class MainWindow
             SetFullScreen(true); Check("Player enters full screen", _fullScreen && AppWindow.Presenter.Kind == Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);
             animationStarts = _coverAnimationStarts;
             Check("Fullscreen suppresses window zoom and cancels cover animation", _suppressWindowTransitions && _activeCoverAnimation == null);
-            Check("Fullscreen removes return button and caption drag region", PlayerBackButton.Visibility == Visibility.Collapsed && (Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id).GetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Caption)?.Length ?? 0) == 0);
+            Check("Fullscreen removes return button and caption drag region", WindowChrome.Visibility == Visibility.Collapsed && (Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id).GetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Caption)?.Length ?? 0) == 0);
             Check("Fullscreen uses same page and native exit icon", TransportControls.Parent == PageTransportHost && FullScreenIcon.Glyph == "\uE73F");
             SetFullScreen(false); Check("Player exits full screen", !_fullScreen && FullScreenIcon.Glyph == "\uE740");
             Check("Fullscreen presenter switch starts no cover transition", _coverAnimationStarts == animationStarts);

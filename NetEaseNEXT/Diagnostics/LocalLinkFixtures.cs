@@ -14,13 +14,14 @@ internal static class LocalLinkFixtures
     internal static int CommentFailures;
     internal static int EventFailures;
     internal static JsonElement? EventResponse, PrivateResponse;
+    internal static JsonElement? UnreadResponse;
     internal static void Hold(string method) { GateMethod = method; Gate = new(TaskCreationOptions.RunContinuationsAsynchronously); }
     internal static void Release() => Gate?.TrySetResult(true);
     internal static object Song(long id) => new { id, name = id == 137 ? "合作歌曲" : "歌曲 " + id, ar = id == 137 ? new[] { new { id = 301, name = "歌手甲" }, new { id = 302, name = "歌手乙" } } : new[] { new { id = 301, name = "歌手甲" } }, al = new { id = 401, name = "测试专辑", picUrl = "" }, dt = 4000 };
     internal static ApiClient Create(string directory)
     {
         Calls.Clear(); GateMethod = ""; Gate = null; Canceled = 0; CommentFailures = 0;
-        EventFailures = 0; EventResponse = PrivateResponse = null;
+        EventFailures = 0; EventResponse = PrivateResponse = UnreadResponse = null;
         var cover = new Uri(LocalMusicFiles.StoreCover(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.png")))).AbsoluteUri;
         var playlist = new { id = 101, name = "在线歌单", picUrl = cover, coverImgUrl = cover, trackCount = 165, creator = new { userId = 42 } };
         return new ApiClient(async (method, p, ct) =>
@@ -42,6 +43,7 @@ internal static class LocalLinkFixtures
                 "event" => EventResponse is { } eventPage ? eventPage : new { code = 200, @event = Array.Empty<object>(), more = false, lasttime = 0 },
                 "user_event" => EventResponse is { } ownPage ? ownPage : new { code = 200, events = Array.Empty<object>(), more = false, lasttime = 0 },
                 "msg_private_history" => PrivateResponse is { } privatePage ? privatePage : new { code = 200, msgs = Array.Empty<object>(), more = false },
+                "pl_count" => UnreadResponse is { } unread ? unread : new { code = 200 },
                 "user_playlist" => new { code = 200, playlist = new[] { playlist }, more = false },
                 "playlist_detail" => new { code = 200, playlist = new { id = 101, name = "在线歌单", coverImgUrl = cover, description = "本地下载来源定位", trackCount = 165, trackIds = Enumerable.Range(1, 165).Select(i => new { id = i }).ToArray() } },
                 "playlist_track_all" => new { code = 200, songs = Enumerable.Range(1, 165).Skip((int)p.Number("offset")).Take(100).Select(i => Song(i)).ToArray() },

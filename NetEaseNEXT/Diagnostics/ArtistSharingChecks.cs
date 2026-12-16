@@ -73,13 +73,22 @@ public sealed partial class MainWindow
             ArtistSharingFixtures.Hold("artist_songs"); var stale = LoadPageAsync(true); await Wait(() => ArtistSharingFixtures.GateMethod.Length == 0);
             ArtistSongSort.SelectedIndex = 1; await stale; await Wait(() => _pageLoad == null && Tracks.FirstOrDefault()?.Id == 165); ArtistSharingFixtures.Release();
             check("Changing sort cancels stale continuation rows", Tracks.Count == 100 && Tracks.All(t => t.Id >= 66), null);
+            var playing = Track.FromJson((await _api.CallAsync("song_detail", new { ids = "5" })).GetProperty("songs")[0]);
+            _restoringPlayback = true;
+            try { _playback.Restore(new() { Queue = [playing], CurrentId = playing.Id }); }
+            finally { _restoringPlayback = false; }
+            check("Artist locator appears even when the playing song is on a later page", TrackLocateButton.Visibility == Visibility.Visible && Tracks.All(t => t.Id != playing.Id), null);
+            await LocateCurrentAsync(_api);
+            check("Artist locator loads later songs in the active order and reveals playback", TrackList.SelectedItem is Track { Id: 5 } && Tracks.Count == 165 && _artistOrder == "time", null);
 
             await Page("album", 401);
+            check("The album artwork fits its frame without front-end or thumbnail cropping", PlaylistDetailCover.Stretch == Microsoft.UI.Xaml.Media.Stretch.Uniform && Artwork.GetPreserveAspect(PlaylistDetailCover), null);
             check("Album comments and favorite actions are visible together", PlaylistCommentsButton.Visibility == Visibility.Visible && AlbumSubscribeButton.Visibility == Visibility.Visible && ResourceShareButton.Visibility == Visibility.Visible, null);
             var shareGlyph = Descendants<FontIcon>(ResourceShareButton).Single();
             var naturalShareGlyph = new FontIcon { Glyph = shareGlyph.Glyph, FontFamily = shareGlyph.FontFamily, FontSize = shareGlyph.FontSize, IsTextScaleFactorEnabled = false };
             naturalShareGlyph.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            check("The share glyph has room for its natural measured size", shareGlyph.ActualWidth + .1 >= naturalShareGlyph.DesiredSize.Width && shareGlyph.ActualHeight + .1 >= naturalShareGlyph.DesiredSize.Height, new { shareGlyph.ActualWidth, shareGlyph.ActualHeight, naturalWidth = naturalShareGlyph.DesiredSize.Width, naturalHeight = naturalShareGlyph.DesiredSize.Height });
+            var pixel = 1 / Root.XamlRoot.RasterizationScale;
+            check("The share glyph has room for its natural measured size", shareGlyph.ActualWidth + pixel >= naturalShareGlyph.DesiredSize.Width && shareGlyph.ActualHeight + pixel >= naturalShareGlyph.DesiredSize.Height, new { shareGlyph.ActualWidth, shareGlyph.ActualHeight, naturalWidth = naturalShareGlyph.DesiredSize.Width, naturalHeight = naturalShareGlyph.DesiredSize.Height });
             await Comment(PageCommentsSource()!, 3, "R_AL_3_401");
             await ToggleAlbumSubscriptionAsync(_api); var savedGlyph = AlbumSubscribeIcon.Glyph;
             check("Saved album uses the same checked collection glyph as playlists", _albumSubscribed && savedGlyph == "\uE735", null);

@@ -34,12 +34,12 @@ public sealed partial class MainWindow
         {
             combo.StartBringIntoView(); await Task.Delay(150); Root.UpdateLayout();
             ApplySelectorMaterial(combo);
-            var preparedPopup = SelectorPopup(combo);
+            var preparedPopup = SelectorPopup(combo); var inApp = IsSettingsSelector(combo);
             combo.IsDropDownOpen = true;
-            try { await Wait(() => SelectorPopup(combo) is { IsOpen: true, SystemBackdrop: AdjustableBackdrop { NativeProfileReady: true } }); }
+            try { await Wait(() => SelectorPopup(combo) is { IsOpen: true } open && (inApp || open.SystemBackdrop is AdjustableBackdrop { NativeProfileReady: true })); }
             catch (TimeoutException) { check(name + " dropdown readiness", false, new { combo.IsLoaded, combo.IsDropDownOpen, popupFound = SelectorPopup(combo) != null, prepared = preparedPopup != null, isOpen = SelectorPopup(combo)?.IsOpen, constrained = SelectorPopup(combo)?.ShouldConstrainToRootBounds, material = SelectorPopup(combo)?.SystemBackdrop?.GetType().Name }); throw; }
             var popup = SelectorPopup(combo)!;
-            var backdrop = (AdjustableBackdrop)popup.SystemBackdrop;
+            var backdrop = popup.SystemBackdrop as AdjustableBackdrop;
             try { await Wait(() => Labels(popup.Child).Length > 0); }
             catch (TimeoutException)
             {
@@ -48,7 +48,7 @@ public sealed partial class MainWindow
                 throw;
             }
             var border = FindDescendant<Border>(popup.Child, b => b.Name == "PopupBorder")!;
-            check(name + " owns native acrylic on its actual dropdown popup", !popup.ShouldConstrainToRootBounds && backdrop.Kind == "Acrylic" && border.Background is AcrylicBrush, null);
+            check(name + " owns native acrylic on its actual dropdown popup", popup.ShouldConstrainToRootBounds == inApp && (inApp ? backdrop == null : backdrop?.Kind == "Acrylic") && border.Background is AcrylicBrush, null);
             check(name + " applies selected weight to the control and dropdown text", combo.FontWeight.Weight >= _settings.TextFontWeight && Labels(popup.Child).Length > 0 && Labels(popup.Child).All(t => t.FontWeight.Weight >= _settings.TextFontWeight), Labels(popup.Child).Select(t => new { t.Text, t.FontWeight.Weight }).ToArray());
             await Record(name);
             if (scroll && FindDescendant<ScrollViewer>(popup.Child) is { } scroller)
@@ -58,8 +58,8 @@ public sealed partial class MainWindow
                 await Record(name + "-scrolled");
             }
             combo.IsDropDownOpen = false;
-            await Wait(() => !backdrop.NativeProfileReady);
-            check(name + " releases its dropdown controller", !backdrop.NativeProfileReady, null);
+            await Wait(() => !popup.IsOpen && backdrop?.NativeProfileReady != true);
+            check(name + " releases its dropdown", !popup.IsOpen && backdrop?.NativeProfileReady != true, null);
         }
         try
         {

@@ -28,7 +28,7 @@ public sealed partial class MainWindow
             ElementCompositionPreview.GetElementVisual(icon).Properties.TryGetVector3("Translation", out var value); return value;
         }
         _settings.Animations = true; ConfigureInterfaceMotion(); ResetIconBounces();
-        BounceActionIcon(BackButton); BounceActionIcon(PlayerBackButton); BounceActionIcon(AccountButton);
+        BounceActionIcon(BackButton); BounceActionIcon(AccountButton);
         BounceSidebarIcon((NavigationViewItem)Nav.SettingsItem);
         SetCoverFeedback(BackButton, .98f); SetCoverFeedback(AccountButton, .98f);
         check("Back, account and settings never acquire spring transforms", _jumpingIcons.Count == 0 && !_feedbackCovers.Contains(BackButton) && !_feedbackCovers.Contains(AccountButton), null);

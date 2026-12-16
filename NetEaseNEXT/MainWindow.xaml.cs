@@ -57,7 +57,9 @@ public sealed partial class MainWindow : Window
         _playback = new(_api, _settings, DispatcherQueue, WinRT.Interop.WindowNative.GetWindowHandle(this));
         _playback.Changed += Playback_Changed; _playback.Error += ShowError;
         Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged += NetworkStatusChanged;
-        _tray = new(WinRT.Interop.WindowNative.GetWindowHandle(this), _settings, menu => ApplyTextFont(menu, new FontFamily(_settings.FontFamily)));
+        _tray = new(WinRT.Interop.WindowNative.GetWindowHandle(this), _settings,
+            menu => ApplyTextFont(menu, new FontFamily(_settings.FontFamily)),
+            () => { RefreshFloatingCorners(); return _floatingCorner; });
         _tray.Restore += RestoreWindow; _tray.TogglePlayback += _playback.Toggle;
         _tray.Next += () => _ = _playback.NextAsync(); _tray.Exit += ExitApp;
         _tray.ThemeChanged += () => SystemColorsChanged(_themeSettings, EventArgs.Empty);
@@ -73,11 +75,9 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Changed += (_, args) => { if (args.DidVisibilityChange || args.DidPresenterChange) UpdateVisibility(); if (args.DidPositionChange || args.DidSizeChange || args.DidPresenterChange) CaptureWindowPlacement(); };
         Activated += (_, args) => { UpdateVisibility(); if (!_hidden) { if (Root.IsLoaded && args.WindowActivationState != WindowActivationState.Deactivated) ApplyFloatingMaterials(); UpdateDownloadIndicator(); UpdateSongActions(); } }; Closed += (_, _) => Cleanup();
-        Root.SizeChanged += (_, _) => UpdateLayout();
-        QueueButton.Flyout = null;
-        QueueSurface.Opened += (_, _) => { Popup_Opened(null, EventArgs.Empty); PositionQueuePopup(); };
-        QueueSurface.Closed += (_, _) => { _queueSurfaceOpen = false; QueuePane.Visibility = Visibility.Collapsed; QueueList.ItemsSource = null; QueueGlyph.Opacity = 1; if (ReferenceEquals(_batchList, QueueList)) EndTrackBatch(); };
-        QueuePane.SizeChanged += (_, _) => PositionQueuePopup();
+        Root.SizeChanged += (_, _) => { UpdateLayout(); UpdateQueueBounds(); };
+        Root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(DismissQueueOnOutsidePress), true);
+        PlayerFooter.SizeChanged += (_, _) => UpdateQueueBounds();
         CoverColumn.SizeChanged += (_, _) => { if (_view == "playing" && !_hidden) UpdateLayout(); };
         SettingsPanel.SizeChanged += (_, _) => SettingsContent.Width = Math.Max(0, Math.Min(760, SettingsPanel.ActualWidth - 24));
         Nav.PaneOpened += (_, _) => UpdateCompactAccount(); Nav.PaneClosed += (_, _) => UpdateCompactAccount();
@@ -142,9 +142,6 @@ public sealed partial class MainWindow : Window
         SetTextBaseSize(NowTitle, Root.ActualHeight < 650 ? 22 : 26);
         PlayerLayout.ColumnSpacing = Root.ActualWidth < 1000 ? 28 : 64;
         PlayerLayout.Padding = Root.ActualWidth < 1000 ? new Thickness(32, _fullScreen ? 16 : 48, 32, 24) : new Thickness(64, _fullScreen ? 24 : 48, 64, 32);
-        QueuePane.MaxHeight = Math.Max(100, Root.ActualHeight - PlayerFooter.ActualHeight - TitleRow.ActualHeight - 32);
-        PositionQueuePopup();
-        QueueList.MaxHeight = Math.Max(60, Root.ActualHeight - 260);
         RedCountText.Visibility = Root.ActualWidth < 1100 && _view != "playing" ? Visibility.Collapsed : Visibility.Visible;
         UpdateLyricPadding();
         if (_view == "playing" && _followLyrics) CenterCurrentLyric(false);
@@ -199,7 +196,7 @@ public sealed partial class MainWindow : Window
             SavePlaybackState(); _accountLoad?.Cancel(); _accountAvatarLoad?.Cancel(); _metadataWarmLoad?.Cancel();
             _inboxTimer.Stop(); _inboxCheck?.Cancel(); FlushAppearanceSettings(); _songDetailLoad?.Cancel(); _commentsLoad?.Cancel(); _playlistEditLoad?.Cancel(); _dialog?.Hide();
             ResetTrackGesture(); StopInterfaceMotion(); RestorePresenterTransition(); StopSettingsIconRotation();
-            EndTrackBatch(); _playerNoticeTimer.Stop(); PlayerNotice.IsOpen = false; QueueSurface.Hide(); _queueSurfaceOpen = false; QueuePane.Visibility = Visibility.Collapsed; QueueList.ItemsSource = null;
+            EndTrackBatch(); _playerNoticeTimer.Stop(); PlayerNotice.IsOpen = false; CloseQueue();
             _songStatsLoad?.Cancel(); _qualityLoad?.Cancel();
             if (_pageLoad != null) _pageInterrupted = true;
             _playlistQueueLoad?.Cancel(); _trackLocateLoad?.Cancel(); _pageLoad?.Cancel(); _lyricsLoad?.Cancel(); _loginLoad?.Cancel(); _coverLoad?.Cancel();

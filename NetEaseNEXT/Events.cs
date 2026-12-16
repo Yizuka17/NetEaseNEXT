@@ -137,9 +137,9 @@ public sealed partial class MainWindow
     private async Task ShowPublishEventAsync()
     {
         if (_dialog != null || !RequireLogin()) return;
-        var track = _playback.Current;
+        var resource = _playback.Current is { } track ? ShareForTrack(track) : null;
         var input = new TextBox { PlaceholderText = "分享新鲜事", AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, MaxLength = 140, MinHeight = 140, MaxHeight = 240 };
-        var share = new CheckBox { Content = track == null ? "分享正在播放的歌曲" : "分享歌曲：" + track.Title, IsEnabled = track != null };
+        var share = new CheckBox { Content = resource == null ? "分享正在播放的歌曲" : "分享：" + resource.Name, IsEnabled = resource != null };
         var emoji = new Button { Content = Services.IconFonts.Create("\uE899"), Style = (Style)Application.Current.Resources["BareButtonStyle"], MinWidth = 44, MinHeight = 44 };
         emoji.Click += (_, _) => ShowEmojiPicker(emoji, input);
         var error = new TextBlock { TextWrapping = TextWrapping.Wrap };
@@ -148,15 +148,16 @@ public sealed partial class MainWindow
         var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = "发布动态", Content = panel, PrimaryButtonText = "发布", CloseButtonText = "取消", IsPrimaryButtonEnabled = false };
         void Update() => dialog.IsPrimaryButtonEnabled = !_publishingEvent && (input.Text.Trim().Length > 0 || share.IsChecked == true);
         input.TextChanged += (_, _) => Update(); share.Checked += (_, _) => Update(); share.Unchecked += (_, _) => Update();
-        using var load = new CancellationTokenSource();
+        using var load = new CancellationTokenSource(); _resourceShareLoad = load;
+        var session = _api.Cookie;
         dialog.PrimaryButtonClick += async (_, args) =>
         {
             if (_publishingEvent) { args.Cancel = true; return; }
             _publishingEvent = true; Update(); var deferral = args.GetDeferral();
             try
             {
-                var response = await _api.CallAsync("share_resource", new { type = share.IsChecked == true ? "song" : "noresource", id = share.IsChecked == true ? track?.Id.ToString() ?? "" : "", msg = input.Text.Trim() }, load.Token);
-                if (response.Number("code") != 200) throw new InvalidOperationException("发布失败，请重试。");
+                var attachment = share.IsChecked == true ? resource : null;
+                await _api.PublishEventAsync(attachment?.Kind ?? "noresource", attachment?.Id ?? 0, input.Text.Trim(), session, load.Token);
             }
             catch (Exception ex) { args.Cancel = true; error.Text = ex is OperationCanceledException ? "发布已取消" : ex.Message; }
             finally { _publishingEvent = false; Update(); deferral.Complete(); }
@@ -164,7 +165,12 @@ public sealed partial class MainWindow
         ContentDialogResult result;
         _dialog = dialog;
         try { result = await ShowThemedDialogAsync(dialog); }
-        finally { load.Cancel(); _dialog = null; }
+        finally
+        {
+            load.Cancel();
+            if (ReferenceEquals(_resourceShareLoad, load)) _resourceShareLoad = null;
+            if (ReferenceEquals(_dialog, dialog)) _dialog = null;
+        }
         if (result == ContentDialogResult.Primary)
         {
             var selectionRefresh = _view == "events" && EventScope.SelectedIndex != 1;

@@ -38,7 +38,7 @@ public sealed partial class MainWindow
         if (sender is FlyoutBase flyout)
         {
             PrepareFlyoutTheme(flyout);
-            flyout.SystemBackdrop = FloatingWindowBackdrop(flyout.SystemBackdrop);
+            if (!flyout.ShouldConstrainToRootBounds) flyout.SystemBackdrop = FloatingWindowBackdrop(flyout.SystemBackdrop);
         }
     }
     private void ApplyPopupTheme(FrameworkElement element)
@@ -55,7 +55,7 @@ public sealed partial class MainWindow
     {
         if (_exiting || _hidden || _floatingRasterScale == sender.RasterizationScale) return;
         _floatingRasterScale = sender.RasterizationScale;
-        ApplyFloatingMaterials(); PositionQueuePopup();
+        ApplyFloatingMaterials();
     }
     private double FloatingRasterScale => Root.XamlRoot?.RasterizationScale ?? 1;
     private CornerRadius? _defaultFloatingCorner, _defaultTooltipCorner;
@@ -82,7 +82,6 @@ public sealed partial class MainWindow
         _floatingCornersReady = true;
     }
     private Thickness FloatingStroke => new(new AccessibilitySettings().HighContrast ? 2 : 1 / FloatingRasterScale);
-    private double SnapFloatingPosition(double value) => Math.Round(value * FloatingRasterScale) / FloatingRasterScale;
     private async Task<T> PreserveDialogForPickerAsync<T>(Func<Task<T>> pick)
     {
         _dialogPickerDepth++;
@@ -126,6 +125,12 @@ public sealed partial class MainWindow
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ComboBox, SelectorSurfaceState> _selectorSurfaces = new();
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Popup, object> _selectorPopupHooks = new();
     private void Selector_Loaded(object sender, RoutedEventArgs args) => ApplySelectorMaterial((ComboBox)sender);
+    private bool IsSettingsSelector(ComboBox combo)
+    {
+        for (DependencyObject? element = combo; element != null; element = VisualTreeHelper.GetParent(element))
+            if (ReferenceEquals(element, SettingsPanel)) return true;
+        return false;
+    }
     private void ApplySelectorMaterial(ComboBox combo, Brush? brush = null)
     {
         var state = _selectorSurfaces.GetValue(combo, c => { c.Loaded += Selector_Loaded; return new SelectorSurfaceState(); });
@@ -140,9 +145,12 @@ public sealed partial class MainWindow
             var popup = FindDescendant<Popup>(combo, p => p.Name == "Popup") ?? state.Popup;
             if (popup == null) return;
             state.Popup = popup;
-            if (!popup.IsOpen) popup.ShouldConstrainToRootBounds = false;
-            popup.SystemBackdrop = FloatingWindowBackdrop(popup.SystemBackdrop);
-            if (_selectorPopupHooks.TryAdd(popup, new object())) popup.Opened += SelectorPopupOpened;
+            if (_selectorPopupHooks.TryAdd(popup, new object()))
+            {
+                popup.ShouldConstrainToRootBounds = IsSettingsSelector(combo);
+                popup.Opened += SelectorPopupOpened;
+            }
+            if (!popup.ShouldConstrainToRootBounds) popup.SystemBackdrop = FloatingWindowBackdrop(popup.SystemBackdrop);
         }
         finally { state.Applying = false; }
     }
@@ -161,9 +169,8 @@ public sealed partial class MainWindow
         else if (element is MenuFlyoutPresenter menu) { menu.Background = FloatingWindowTint(); menu.BorderThickness = FloatingStroke; menu.CornerRadius = _floatingCorner; }
         else if (element is FlyoutPresenter flyout)
         {
-            var wrapper = ReferenceEquals(flyout.Content, QueuePane);
-            flyout.Background = wrapper ? new SolidColorBrush(Microsoft.UI.Colors.Transparent) : FloatingWindowTint();
-            flyout.BorderThickness = wrapper ? new Thickness(0) : FloatingStroke;
+            flyout.Background = brush;
+            flyout.BorderThickness = FloatingStroke;
             flyout.CornerRadius = _floatingCorner;
         }
         else if (element is CommandBar commands) { commands.Background = FloatingWindowTint(); commands.BorderThickness = FloatingStroke; }
@@ -203,8 +210,8 @@ public sealed partial class MainWindow
         Notice.BorderThickness = PlayerNotice.BorderThickness = FloatingStroke;
         foreach (var notice in new[] { Notice, PlayerNotice })
             if (_hasCustomFloatingCorner) notice.CornerRadius = _floatingCorner; else notice.ClearValue(Control.CornerRadiusProperty);
-        QueuePane.Background = FloatingWindowTint();
-        if (_queueSurfaceOpen) QueueSurface.SystemBackdrop = FloatingWindowBackdrop(QueueSurface.SystemBackdrop);
+        QueuePane.Background = brush;
+        QueuePane.CornerRadius = _floatingCorner;
         QueuePane.BorderThickness = FloatingStroke;
         ApplyPopupMaterial(FontHost, brush);
         if (_dialog != null) ApplyPopupMaterial(_dialog, brush);
@@ -319,7 +326,7 @@ public sealed partial class MainWindow
     {
         _activeFlyout?.Hide(); _activeFlyout = flyout;
         PrepareFlyoutTheme(flyout);
-        flyout.SystemBackdrop = FloatingWindowBackdrop(flyout.SystemBackdrop);
+        if (!flyout.ShouldConstrainToRootBounds) flyout.SystemBackdrop = FloatingWindowBackdrop(flyout.SystemBackdrop);
         flyout.Opened += Popup_Opened;
         flyout.Closed += Closed;
         void Closed(object? sender, object args) { flyout.Opened -= Popup_Opened; flyout.Closed -= Closed; if (ReferenceEquals(_activeFlyout, flyout)) _activeFlyout = null; }
@@ -328,7 +335,7 @@ public sealed partial class MainWindow
     private void PrepareFlyoutTheme(FlyoutBase flyout)
     {
         RefreshFloatingCorners();
-        flyout.ShouldConstrainToRootBounds = false;
+        flyout.ShouldConstrainToRootBounds = flyout is Flyout;
         if (flyout is MenuFlyout menu)
         {
             var style = new Style(typeof(MenuFlyoutPresenter)) { BasedOn = (Style)Application.Current.Resources["DefaultMenuFlyoutPresenterStyle"] };
@@ -341,7 +348,7 @@ public sealed partial class MainWindow
         {
             var style = new Style(typeof(FlyoutPresenter)) { BasedOn = (Style)Application.Current.Resources["DefaultFlyoutPresenterStyle"] };
             style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, Root.ActualTheme));
-            style.Setters.Add(new Setter(Control.BackgroundProperty, FloatingWindowTint()));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, FloatingBackground()));
             style.Setters.Add(new Setter(Control.BorderThicknessProperty, FloatingStroke));
             plain.FlyoutPresenterStyle = style;
         }

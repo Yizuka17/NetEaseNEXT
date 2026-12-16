@@ -54,10 +54,15 @@ public sealed partial class MainWindow
 
             var audio = LocalLinkFixtures.Audio(folder, "linked"); var plain = LocalLinkFixtures.Audio(folder, "plain", 0);
             using var server = new LoopbackWaveServer(File.ReadAllBytes(audio.LocalPath));
-            var starts = new List<long>(); var offline = false;
+            var starts = new List<long>(); var completed = new List<(long Id, long Seconds)>(); var offline = false;
             using var api = new ApiClient((method, query, ct) =>
             {
-                if (method == "song_play_record") { starts.Add(query.Number("id")); return Task.FromResult(JsonSerializer.SerializeToElement(new { code = 200 })); }
+                if (method == "song_play_record")
+                {
+                    var seconds = query.Number("time");
+                    if (seconds > 0) completed.Add((query.Number("id"), seconds)); else starts.Add(query.Number("id"));
+                    return Task.FromResult(JsonSerializer.SerializeToElement(new { code = 200 }));
+                }
                 if (method != "song_url_v1") throw new InvalidOperationException("Unexpected history fixture request");
                 if (offline) throw new HttpRequestException("Disconnected fixture");
                 var id = long.Parse(query.Text("id").Split(',')[0]);
@@ -90,6 +95,11 @@ public sealed partial class MainWindow
                 await player.PlayAsync(new Track(920003, "未加载", "", "", "", 4000)); await Task.Delay(80);
                 check("Failed audio loading never produces a playback-start record", starts.Count == 4 && player.WaitingForNetwork, null);
                 player.Toggle();
+                player.Restore(new()); settings.LocalOnlineInfo = true;
+                await player.PlayAsync(audio, [audio]);
+                player.Seek(TimeSpan.FromSeconds(2));
+                await Wait(() => completed.Count > 0);
+                check("Natural completion submits actual listening seconds without crediting the seek", completed is [(137, >= 1 and <= 2)], completed);
             }
         }
         finally { await DeleteWorkerFixtureAsync(folder); }
