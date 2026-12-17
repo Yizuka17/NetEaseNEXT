@@ -50,12 +50,27 @@ public sealed partial class MainWindow
         }
         bool Fitted(Image image, bool wide) => image.Stretch == Stretch.Uniform && Artwork.GetPreserveAspect(image) &&
             image.Source is BitmapImage bitmap && (wide ? bitmap.PixelWidth > 2 * bitmap.PixelHeight : bitmap.PixelHeight > 2 * bitmap.PixelWidth);
+        void CheckBackHover(string page)
+        {
+            var content = FindDescendant<ContentPresenter>(BackButton, element => element.Name == "BareContent");
+            var background = content == null ? null : (VisualTreeHelper.GetParent(content) as Grid)?.Background;
+            VisualStateManager.GoToState(BackButton, "Normal", false);
+            var normalOpacity = content?.Opacity;
+            var pointerOver = VisualStateManager.GoToState(BackButton, "PointerOver", false);
+            var hoverOpacity = content?.Opacity;
+            VisualStateManager.GoToState(BackButton, "Normal", false);
+            check(page + " return button dims its icon without a hover background",
+                ReferenceEquals(BackButton.Style, PreviousButton.Style) && pointerOver && normalOpacity == 1 && hoverOpacity is > .849 and < .851 &&
+                content?.Opacity == 1 && background is SolidColorBrush { Color.A: 0 }, new { normalOpacity, hoverOpacity });
+        }
         try
         {
             AppWindow.Resize(new(1600, 1120));
             await NavigateAsync("downloads"); Root.UpdateLayout();
+            CheckBackHover("Main window");
             var normal = BackButton.TransformToVisual(Root).TransformBounds(new(0, 0, BackButton.ActualWidth, BackButton.ActualHeight));
             await NavigateAsync("playing"); Root.UpdateLayout();
+            CheckBackHover("Detailed playback");
             var player = BackButton.TransformToVisual(Root).TransformBounds(new(0, 0, BackButton.ActualWidth, BackButton.ActualHeight));
             check("Normal and detailed playback routes use the same return-button bounds", normal == player && BackButton.IsEnabled && TitleBrand.Visibility == Visibility.Collapsed, new { normal, player });
             var nonClient = InputNonClientPointerSource.GetForWindowId(AppWindow.Id);
