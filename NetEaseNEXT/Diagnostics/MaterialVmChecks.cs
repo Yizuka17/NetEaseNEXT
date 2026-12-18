@@ -8,6 +8,65 @@ namespace NetEaseNEXT;
 
 public sealed partial class MainWindow
 {
+    private async Task RunMaterialThemeChecksAsync(Action<string, bool, object?> check)
+    {
+        RestoreWindow(); _sessionReady = true;
+        _accountLoad?.Cancel(); _inboxCheck?.Cancel(); _playback.SetVolume(0);
+        var oldAcrylic = _settings.AcrylicTransparency; var oldAcrylicSystem = _settings.AcrylicSystemMaterial;
+        var oldMica = _settings.MicaTransparency; var oldMicaSystem = _settings.MicaSystemMaterial;
+        var presenter = (OverlappedPresenter)AppWindow.Presenter;
+        async Task Wait(Func<bool> condition)
+        {
+            var deadline = Environment.TickCount64 + 5000;
+            while (!condition() && Environment.TickCount64 < deadline) await Task.Delay(25);
+            if (!condition()) throw new TimeoutException("Material theme change did not settle.");
+        }
+        try
+        {
+            foreach (var kind in new[] { "Acrylic", "Mica", "MicaAlt" })
+            {
+                _settings.Backdrop = kind; _settings.Theme = "Dark"; ApplyAppearance();
+                if (SystemBackdrop is not AdjustableBackdrop backdrop)
+                {
+                    check(kind + " uses the solid fallback on unsupported systems", !TransparencySlider.IsEnabled && SolidLayer.Visibility == Visibility.Visible, null);
+                    continue;
+                }
+                foreach (var percent in new[] { 65d, 80d })
+                {
+                    TransparencySlider.Value = percent;
+                    await Wait(() => backdrop.NativeProfileReady);
+                    // A notification can arrive when the native presenter is minimized.
+                    // Restore it through the OS path without calling RestoreWindow.
+                    foreach (var choice in new[] { "Light", "Dark", "Default" })
+                    {
+                        var next = choice == "Default" ? SystemAppTheme : choice == "Dark" ? ElementTheme.Dark : ElementTheme.Light;
+                        if (Root.ActualTheme == next)
+                        {
+                            _settings.Theme = next == ElementTheme.Dark ? "Light" : "Dark";
+                            ApplyAppearance(); await Wait(() => backdrop.NativeProfileReady);
+                        }
+                        presenter.Minimize(); await Wait(() => _hidden);
+                        _settings.Theme = choice; SystemColorsChanged(_themeSettings, EventArgs.Empty);
+                        await Wait(() => Root.ActualTheme == next);
+                        presenter.Restore(); await Wait(() => !_hidden && backdrop.NativeProfileReady);
+                        var colors = backdrop.AppliedColors!.Value;
+                        check($"{kind} {percent}% restores {choice} ({next}) after a hidden theme change",
+                            ReferenceEquals(SystemBackdrop, backdrop) && FontHost.ActualTheme == next &&
+                            (colors.Tint.R < 128) == (next == ElementTheme.Dark) && (colors.Fallback.R < 128) == (next == ElementTheme.Dark) &&
+                            TransparencySlider.Value == percent && backdrop.UsesSystemDefaults == (percent == 65),
+                            new { colors.Tint, colors.Fallback, backdrop.AppliedProfile });
+                    }
+                }
+            }
+        }
+        finally
+        {
+            if (presenter.State == OverlappedPresenterState.Minimized) presenter.Restore();
+            _settings.AcrylicTransparency = oldAcrylic; _settings.AcrylicSystemMaterial = oldAcrylicSystem;
+            _settings.MicaTransparency = oldMica; _settings.MicaSystemMaterial = oldMicaSystem;
+        }
+    }
+
     private async Task RunMaterialVmChecksAsync(Action<string, bool, object?> check)
     {
         _sessionReady = true; _playback.SetVolume(0);

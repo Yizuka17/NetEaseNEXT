@@ -128,6 +128,10 @@ public sealed partial class MainWindow
             {
                 await RunMaterialVmChecksAsync(Check); return;
             }
+            if (Environment.GetCommandLineArgs().Contains("--material-theme-check"))
+            {
+                await RunMaterialThemeChecksAsync(Check); return;
+            }
             if (Environment.GetCommandLineArgs().Contains("--local-folder-isolation-check"))
             {
                 await RunLocalFolderIsolationChecksAsync(Check); return;

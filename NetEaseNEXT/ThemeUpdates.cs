@@ -27,12 +27,14 @@ public sealed partial class MainWindow
             return background.R * 299 + background.G * 587 + background.B * 114 < 128000 ? ElementTheme.Dark : ElementTheme.Light;
         }
     }
-    private void SystemColorsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(() =>
+    private void SystemColorsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(SynchronizeSystemTheme);
+    private void SynchronizeSystemTheme()
     {
         if (_exiting) return;
-        FontHost.RequestedTheme = Root.RequestedTheme = PreferredAppTheme;
+        var theme = PreferredAppTheme;
+        FontHost.RequestedTheme = Root.RequestedTheme = theme;
         RefreshThemeSurfaces();
-    });
+    }
     private void NativeContextFlyoutOpening(object? sender, object args)
     {
         if (sender is FlyoutBase flyout)

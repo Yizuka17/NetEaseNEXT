@@ -208,6 +208,9 @@ public sealed partial class MainWindow : Window
         }
         else
         {
+            // A minimized window updates its XAML theme but defers its native
+            // backdrop refresh. Taskbar restore bypasses RestoreWindow().
+            if (Root.IsLoaded) SynchronizeSystemTheme();
             if (!_followLyrics && _view == "playing") _lyricFollowTimer.Start();
             Artwork.ResumeTree(Root);
             if (IsLocalView && (!_runningSmokeTest || _checkingLibraryWorkflow)) ResumeLocalMonitoring();
