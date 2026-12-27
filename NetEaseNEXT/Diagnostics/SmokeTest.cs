@@ -506,6 +506,7 @@ public sealed partial class MainWindow
             Check("Account avatar load completes before lifecycle snapshot", _accountAvatarLoad == null);
             var retainedCover = MiniCover.Source; var retainedBackground = BlurredCover.Source; var retainedAvatar = AccountAvatar.ProfilePicture;
             var retainedLyrics = LyricsList.ItemsSource;
+            var retainedLargeCover = LargeCover.Source;
             HideWindow(); UpdateVisibility(); await Task.Delay(800);
             Check("Hidden window stops UI timer", _hidden && !_timer.IsEnabled);
             Check("Hidden playback stops extra audio cache downloads", !_playback.IsCaching);
@@ -528,6 +529,7 @@ public sealed partial class MainWindow
             _playback.Toggle(); await Task.Delay(300);
             Check("Pause and SMTC", !_playback.IsPlaying && _playback.SystemPlaybackStatus == MediaPlaybackStatus.Paused);
             RestoreWindow(); await Task.Delay(150);
+            Check("Restoring the player keeps its large artwork", retainedLargeCover != null && ReferenceEquals(LargeCover.Source, retainedLargeCover), Artwork.Inspect(LargeCover));
             Check("Tray restore reuses the existing cover, background, avatar and lyrics", ReferenceEquals(MiniCover.Source, retainedCover) && ReferenceEquals(BlurredCover.Source, retainedBackground) && ReferenceEquals(AccountAvatar.ProfilePicture, retainedAvatar) && ReferenceEquals(LyricsList.ItemsSource, retainedLyrics),
                 new { cover = ReferenceEquals(MiniCover.Source, retainedCover), background = ReferenceEquals(BlurredCover.Source, retainedBackground), avatar = ReferenceEquals(AccountAvatar.ProfilePicture, retainedAvatar), lyrics = ReferenceEquals(LyricsList.ItemsSource, retainedLyrics) });
             await NavigateAsync("settings");

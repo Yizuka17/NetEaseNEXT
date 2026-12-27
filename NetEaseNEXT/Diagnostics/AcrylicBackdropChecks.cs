@@ -9,6 +9,14 @@ namespace NetEaseNEXT;
 
 public sealed partial class MainWindow
 {
+    private bool DialogHasAcrylic => _dialogPopup is
+        { IsOpen: true, ShouldConstrainToRootBounds: false, SystemBackdrop: AdjustableBackdrop { Kind: "Acrylic" } }
+        || _dialog?.Background is AcrylicBrush { Opacity: 1 };
+
+    private bool HasDialogEdges(Border frame) => _dialogPopup == null
+        ? frame.Shadow is ThemeShadow && frame.Translation.Z == 32
+        : frame.Shadow == null && frame.Translation.Z == 0 && frame.BorderBrush is SolidColorBrush { Color.A: 0 };
+
     private async Task RunAcrylicBackdropChecksAsync(Action<string, bool, object?> check)
     {
         _sessionReady = _authenticated = true; _accountId = 42;
@@ -36,10 +44,21 @@ public sealed partial class MainWindow
         }
         async Task Dialog(string name, Func<Task> open)
         {
-            var showing = open(); await Wait(() => _dialogSurfaceReady);
+            var showing = open();
+            if (_dialogPopup != null)
+            {
+                await Wait(() => _dialog?.IsLoaded == true);
+                var initial = FindDescendant<Border>(_dialog!, b => b.Name == "BackgroundElement");
+                check(name + " has no template shadow during its opening animation", initial != null && HasDialogEdges(initial), null);
+            }
+            await Wait(() => _dialogSurfaceReady);
             var dialog = _dialog!;
             var frame = FindDescendant<Border>(dialog, b => b.Name == "BackgroundElement")!;
-            check(name + " uses themed in-app acrylic and native shadow", frame.Background is AcrylicBrush && frame.Shadow is ThemeShadow && dialog.ActualTheme == Root.ActualTheme, null);
+            check(name + " uses themed acrylic without a second popup shadow", DialogHasAcrylic && HasDialogEdges(frame) && dialog.ActualTheme == Root.ActualTheme, null);
+            if (_dialogPopup != null)
+                check(name + " uses thin acrylic on its own popup", _dialogPopup.SystemBackdrop is AdjustableBackdrop
+                    { NativeProfileReady: true, AcrylicVariant: Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicKind.Thin }
+                    && frame.Background is SolidColorBrush { Color.A: < 255 }, null);
             await Record(name);
             if (name.EndsWith("-comments-settings"))
             {
@@ -64,6 +83,10 @@ public sealed partial class MainWindow
         }
         try
         {
+            check("Floating acrylic retains 85 percent of the previous tint transparency",
+                Math.Abs(FloatingAcrylic.TintOpacity(.15) - .2775) < .00001
+                && FloatingAcrylic.TintOpacity(1) == 1
+                && FloatingAcrylic.WindowTint(new SettingsStore(), ElementTheme.Dark) is SolidColorBrush { Color.A: 59 }, null);
             RestoreWindow(); AppWindow.Resize(new(1600, 1400));
             _settings.Animations = false; ConfigureInterfaceMotion();
             _playlistId = 101; await NavigateAsync("playlist"); var track = Tracks[0]; var tracks = Tracks.ToList();
@@ -73,6 +96,8 @@ public sealed partial class MainWindow
             {
                 _settings.Theme = theme; ApplyAppearance(); await Task.Delay(250);
                 await NavigateAsync("settings");
+                if (_settings.Backdrop.StartsWith("Mica") && SystemBackdrop != null)
+                    check(theme + " Mica has no explanatory text", MaterialHint.Visibility == Visibility.Collapsed && MaterialHint.Text.Length == 0, null);
                 await Dialog(theme + "-comments-settings", () => ShowCommentsAsync(SongCommentsSource(track)!));
                 await Dialog(theme + "-download-settings", () => ConfirmDownloadsAsync([track]));
                 await Popup(theme + "-volume", () => Sound_Click(SoundButton, new()), false);
@@ -101,16 +126,43 @@ public sealed partial class MainWindow
                 ShowPlayerMessage("亚克力浮层检查"); _playerNoticeTimer.Stop();
                 check(theme + " player notice uses in-app acrylic", PlayerNotice.Background is AcrylicBrush, null);
                 await Record(theme + "-player-notice"); PlayerNotice.IsOpen = false;
-                var tip = new ToolTip { XamlRoot = Root.XamlRoot, Content = "歌曲评论", PlacementTarget = SongCommentsButton, Placement = PlacementMode.Top };
                 var previousTip = ToolTipService.GetToolTip(SongCommentsButton);
-                ToolTipService.SetToolTip(SongCommentsButton, tip);
+                ToolTipService.SetToolTip(SongCommentsButton, null);
+                var tip = SetFloatingToolTip(SongCommentsButton, "歌曲评论");
+                tip.XamlRoot = Root.XamlRoot;
+                tip.PlacementTarget = SongCommentsButton;
+                tip.Placement = PlacementMode.Top;
                 try
                 {
-                    PrepareFloatingToolTip(tip); tip.IsOpen = true; await Wait(() => tip.IsLoaded);
-                    check(theme + " tooltip uses in-app acrylic", tip.Background is AcrylicBrush, null);
+                    SetFloatingToolTip(SongCommentsButton, "查看评论");
+                    check("Dynamic tooltip updates preserve the acrylic surface", ReferenceEquals(tip, ToolTipService.GetToolTip(SongCommentsButton)) && tip.Content as string == "查看评论" && tip.Background is AcrylicBrush, null);
+                    tip.IsOpen = true; await Wait(() => tip.IsLoaded);
+                    var popup = VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Single(p => ReferenceEquals(p.Child, tip));
+                    if (Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicController.IsSupported())
+                    {
+                        await Wait(() => popup.SystemBackdrop is AdjustableBackdrop { NativeProfileReady: true });
+                        check(theme + " tooltip uses thin acrylic on its actual popup", popup.SystemBackdrop is AdjustableBackdrop
+                            { AcrylicVariant: Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicKind.Thin }
+                            && tip.Background is SolidColorBrush { Color.A: < 255 }, null);
+                    }
+                    else check(theme + " tooltip uses in-app acrylic", tip.Background is AcrylicBrush, null);
                     await Record(theme + "-tooltip"); tip.IsOpen = false;
+                    await Wait(() => popup.SystemBackdrop == null);
+                    check("Closing the tooltip releases its backdrop", popup.SystemBackdrop == null, null);
                 }
                 finally { tip.IsOpen = false; ToolTipService.SetToolTip(SongCommentsButton, previousTip); }
+
+                var stockTip = new ToolTip { XamlRoot = Root.XamlRoot, Content = "提示", PlacementTarget = SongCommentsButton, Placement = PlacementMode.Top };
+                try
+                {
+                    ToolTipService.SetToolTip(SongCommentsButton, stockTip);
+                    stockTip.IsOpen = true; await Wait(() => stockTip.IsLoaded);
+                    var layout = FindDescendant<ContentPresenter>(stockTip, p => p.Name == "LayoutRoot");
+                    check("A tooltip using the stock WinUI style receives the floating acrylic brush",
+                        layout?.Background is AcrylicBrush acrylic && Math.Abs(acrylic.TintOpacity - ((AcrylicBrush)FloatingBackground()).TintOpacity) < .00001,
+                        new { brush = layout?.Background?.GetType().Name, opacity = (layout?.Background as AcrylicBrush)?.TintOpacity });
+                }
+                finally { stockTip.IsOpen = false; ToolTipService.SetToolTip(SongCommentsButton, previousTip); }
             }
         }
         finally

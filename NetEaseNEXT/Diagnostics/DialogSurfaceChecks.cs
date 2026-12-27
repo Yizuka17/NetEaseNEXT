@@ -33,13 +33,16 @@ public sealed partial class MainWindow
             var dialog = _dialog!;
             var frame = FindDescendant<Border>(dialog, b => b.Name == "BackgroundElement")!;
             var layout = FindDescendant<Grid>(dialog, g => g.Name == "LayoutRoot")!;
-            check(name + " uses native shadow, shared corners and one physical-pixel stroke",
-                frame.Shadow is ThemeShadow && frame.Translation.Z == 32 && frame.CornerRadius == _floatingCorner && frame.BorderThickness == FloatingStroke, new { shadow = frame.Shadow?.GetType().Name, frame.Translation.Z, radius = frame.CornerRadius.TopLeft, expectedRadius = _floatingCorner.TopLeft, stroke = frame.BorderThickness.Left, expectedStroke = FloatingStroke.Left });
+            check(name + " uses a single window edge and shared corners",
+                HasDialogEdges(frame) && frame.CornerRadius == _floatingCorner && frame.BorderThickness == FloatingStroke, new { shadow = frame.Shadow?.GetType().Name, frame.Translation.Z, radius = frame.CornerRadius.TopLeft, expectedRadius = _floatingCorner.TopLeft, stroke = frame.BorderThickness.Left, expectedStroke = FloatingStroke.Left });
+            var inputSurface = _dialogInput?.Child ?? layout.Children[0];
             check(name + " has a full-window transparent input surface",
-                layout.Children[0] is Microsoft.UI.Xaml.Shapes.Rectangle { Name: "DialogOutsideInput", Fill: SolidColorBrush { Color.A: 0 }, IsHitTestVisible: true } input && input.ActualWidth >= Root.ActualWidth - 1 && input.ActualHeight >= Root.ActualHeight - TitleBar.ActualHeight - 1, new { layout.ActualWidth, layout.ActualHeight });
-            // Reapplying theme/material must preserve elevation and input coverage.
+                inputSurface is Microsoft.UI.Xaml.Shapes.Rectangle { Fill: SolidColorBrush { Color.A: 0 }, IsHitTestVisible: true } input && input.ActualWidth >= Root.ActualWidth - 1 && input.ActualHeight >= Root.ActualHeight - TitleBar.ActualHeight - 1, new { layout.ActualWidth, layout.ActualHeight });
+            if (_dialogPopup is { } popup)
+                check(name + " only blurs the dialog bounds", popup.Child is FrameworkElement host && Math.Abs(host.ActualWidth - frame.ActualWidth) <= 1 && Math.Abs(host.ActualHeight - frame.ActualHeight) <= 1 && DialogHasAcrylic, null);
+            // Reapplying theme/material must preserve edges and input coverage.
             ApplyFloatingMaterials();
-            check(name + " retains its shadow after a material refresh", frame.Shadow is ThemeShadow && frame.Translation.Z == 32, null);
+            check(name + " retains its edges after a material refresh", HasDialogEdges(frame), null);
             var hasButtons = dialog.PrimaryButtonText.Length > 0 || dialog.SecondaryButtonText.Length > 0 || dialog.CloseButtonText.Length > 0;
             var separator = (Grid)FindDescendant<ScrollViewer>(dialog, s => s.Name == "ContentScrollViewer")!.Content;
             check(name + " only separates a visible command area", hasButtons ? separator.BorderThickness.Bottom > 0 : separator.BorderThickness == new Thickness(0), separator.BorderThickness.Bottom);
@@ -60,7 +63,7 @@ public sealed partial class MainWindow
                 dialog.Hide();
             }
             await showing; await Closed();
-            check(name + " closes and releases the shared input surface", _dialog == null && !_dialogSurfaceReady, null);
+            check(name + " closes and releases the shared input surface", _dialog == null && !_dialogSurfaceReady && _dialogPopup == null && _dialogInput == null, null);
         }
         try
         {

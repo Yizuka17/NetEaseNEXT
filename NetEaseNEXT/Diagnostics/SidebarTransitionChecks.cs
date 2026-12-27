@@ -1,6 +1,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Media;
 using NetEaseNEXT.Services;
 
 namespace NetEaseNEXT;
@@ -49,6 +50,20 @@ public sealed partial class MainWindow
                     await Task.Delay(FluentMotion.Duration + TimeSpan.FromMilliseconds(60));
                 }
                 check($"{mode} {height}px downloads and queue retain their selection transition", failures == 0, samples);
+                foreach (var target in new[] { Nav.SettingsItem, Nav.MenuItems[5] })
+                {
+                    var start = _sidebarSelectionMotion.Y - (_sidebarSelectionMotion.Scroll?.VerticalOffset ?? 0);
+                    Nav.SelectedItem = target;
+                    await Task.Delay(80);
+                    var end = _sidebarSelectionMotion.Y - (_sidebarSelectionMotion.Scroll?.VerticalOffset ?? 0);
+                    var clip = ((RectangleGeometry)SidebarSelectionClip.Clip).Rect;
+                    var visual = ElementCompositionPreview.GetElementVisual(SidebarSelectionIndicator);
+                    check($"{mode} {height}px {target} keeps the full indicator path visible",
+                        visual.TryGetAnimationController("Scale") != null && clip.Top <= Math.Min(start, end)
+                        && clip.Bottom >= Math.Max(start, end) + SidebarSelectionIndicator.Height, new { start, end, clip });
+                    await Task.Delay(FluentMotion.Duration);
+                    check("The indicator returns to its selected viewport", ((RectangleGeometry)SidebarSelectionClip.Clip).Rect == _sidebarViewport, null);
+                }
             }
         }
         finally

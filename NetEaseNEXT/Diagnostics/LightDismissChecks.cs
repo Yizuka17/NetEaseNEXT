@@ -39,27 +39,45 @@ public sealed partial class MainWindow
                 var dialogColor = dialogBrush.Color; var dialogStroke = _dialog.BorderThickness;
                 var actualBorder = FindDescendant<Border>(_dialog, b => b.Name == "BackgroundElement")!;
                 check(theme + " comments do not dim the page but keep the outside input layer", VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Any(p => p.Child is Microsoft.UI.Xaml.Shapes.Shape { Name: "SmokeLayerBackground", Fill: SolidColorBrush { Color.A: 0 }, IsHitTestVisible: true }), null);
-                check(theme + " comment acrylic keeps a native flyout-elevation shadow and rounded border", actualBorder.BackgroundSizing == BackgroundSizing.OuterBorderEdge && actualBorder.UseLayoutRounding && actualBorder.Shadow is ThemeShadow && actualBorder.Translation.Z == 32, null);
+                check(theme + " comment acrylic keeps a single rounded edge", actualBorder.BackgroundSizing == BackgroundSizing.OuterBorderEdge && actualBorder.UseLayoutRounding && HasDialogEdges(actualBorder), null);
                 check(theme + " native outside input layer is present and hit-testable", VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Any(p => p.Child is FrameworkElement { Name: "SmokeLayerBackground", IsHitTestVisible: true, ActualWidth: > 0, ActualHeight: > 0 }), null);
                 check(theme + " dialog template uses the configured single border", actualBorder.BorderThickness == dialogStroke && ((SolidColorBrush)actualBorder.BorderBrush).Color == dialogColor, null);
                 var scale = Root.XamlRoot.RasterizationScale;
                 check(theme + " dialog uses one native template and a physical-pixel border", Math.Abs(actualBorder.BorderThickness.Left * scale - 1) < .001 && actualBorder.CornerRadius == (CornerRadius)Application.Current.Resources["OverlayCornerRadius"] && !VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Any(p => p.Child is FlyoutPresenter), new { scale, stroke = actualBorder.BorderThickness.Left, radius = actualBorder.CornerRadius.TopLeft });
                 DismissDialogFromOutside(_dialog!, false); await Task.Delay(200);
                 check(theme + " comments ignore native outside-dismiss requests", !comments.IsCompleted && _dialog is { IsLoaded: true } && _dialogSurfaceReady, null);
+                if (_dialogPopup != null)
+                {
+                    var emoji = Descendants<Button>(_dialog!).Single(b => Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(b) == "表情");
+                    var composer = Descendants<TextBox>(_dialog!).Single(b => b.AcceptsReturn);
+                    ShowEmojiPicker(emoji, composer);
+                    await Wait(() => _activeFlyout is { IsOpen: true, SystemBackdrop: AdjustableBackdrop { NativeProfileReady: true } });
+                    var emojiPopup = VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Single(p => p.Child is FlyoutPresenter);
+                    check(theme + " comment emoji picker has its own window above the comment dialog",
+                        !emojiPopup.ShouldConstrainToRootBounds && _dialogSurfaceReady && !comments.IsCompleted, null);
+                    _activeFlyout!.Hide();
+                    await Wait(() => _activeFlyout == null);
+                    var sort = Descendants<ComboBox>(_dialog!).Single();
+                    sort.IsDropDownOpen = true;
+                    await Wait(() => SelectorPopup(sort)?.IsOpen == true);
+                    check(theme + " comment sorting opens in a separate popup", SelectorPopup(sort) is { ShouldConstrainToRootBounds: false }, null);
+                    sort.IsDropDownOpen = false;
+                    await Wait(() => SelectorPopup(sort)?.IsOpen == false);
+                }
                 _dialog!.Hide(); await comments; Root.UpdateLayout();
                 TrackList.ScrollIntoView(Tracks[0]); await Task.Delay(100); Root.UpdateLayout();
                 var row = (ListViewItem)TrackList.ContainerFromItem(Tracks[0]); ShowRowContextMenu(menu, row);
                 await Wait(() => menu.Items.OfType<MenuFlyoutItem>().Any(i => i.IsLoaded));
                 var presenter = VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Select(p => p.Child).OfType<MenuFlyoutPresenter>().Single();
-                check(theme + " menu and comments share actual stroke width color and system corners", presenter.BorderThickness == dialogStroke && ((SolidColorBrush)presenter.BorderBrush).Color == dialogColor && presenter.CornerRadius == actualBorder.CornerRadius, new { dialogStroke.Left, color = dialogColor.ToString(), radius = presenter.CornerRadius.TopLeft });
+                check(theme + " menu and comments share actual stroke width and system corners", presenter.BorderThickness == dialogStroke && presenter.CornerRadius == actualBorder.CornerRadius, new { dialogStroke.Left, color = dialogColor.ToString(), radius = presenter.CornerRadius.TopLeft });
                 await Wait(() => menu.SystemBackdrop is AdjustableBackdrop { NativeProfileReady: true });
                 check(theme + " right-click menu has a live native acrylic controller", menu.SystemBackdrop is AdjustableBackdrop { Kind: "Acrylic" } && presenter.Background is SolidColorBrush { Color.A: < 255 }, null);
                 menu.Hide(); await _rowContextClosed;
 
                 var info = ShowSongDetailsAsync(Tracks[0], _api); await Ready();
-                var material = _dialog!.Background;
+                var material = DialogHasAcrylic;
                 await Dismiss(info);
-                check(theme + " information outside-dismiss releases the dialog and request", material is AcrylicBrush && !_dialogSurfaceReady && _songDetailLoad == null, null);
+                check(theme + " information outside-dismiss releases the dialog and request", material && !_dialogSurfaceReady && _songDetailLoad == null, null);
 
                 var input = new TextBox { Text = "尚未保存" };
                 var primary = 0;
@@ -154,7 +172,7 @@ public sealed partial class MainWindow
                     AppWindow.Resize(new Windows.Graphics.SizeInt32(width, 720)); await Task.Delay(180);
                     var comments = ShowCommentsAsync(SongCommentsSource(edgeTrack)!); await Ready();
                     var frame = FindDescendant<Border>(_dialog!, b => b.Name == "BackgroundElement")!;
-                    check(view + " comments retain their native shadow at width " + width, frame.Shadow is ThemeShadow && frame.Translation.Z == 32 && frame.Background is AcrylicBrush && frame.BackgroundSizing == BackgroundSizing.OuterBorderEdge, null);
+                    check(view + " comments retain their edges at width " + width, HasDialogEdges(frame) && DialogHasAcrylic && frame.BackgroundSizing == BackgroundSizing.OuterBorderEdge, null);
                     check(view + " comments keep a transparent modal input layer at width " + width, VisualTreeHelper.GetOpenPopupsForXamlRoot(Root.XamlRoot).Any(p => p.Child is Microsoft.UI.Xaml.Shapes.Shape { Name: "SmokeLayerBackground", Fill: SolidColorBrush { Color.A: 0 }, IsHitTestVisible: true }), null);
                     if (Environment.GetCommandLineArgs().Contains("--secondary-surfaces-capture"))
                     {

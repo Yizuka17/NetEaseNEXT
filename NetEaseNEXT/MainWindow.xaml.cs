@@ -46,7 +46,7 @@ public sealed partial class MainWindow : Window
         _api = startup?.Api ?? new(_settings);
         if (startup != null) { _profileTask = startup.Profile; _profileSession = _api.Cookie; _profileExpires = DateTimeOffset.UtcNow.AddMinutes(5); }
         InitializeSidebarIcons(); InitializeTrackBatch(); InitializePagination(); InitializeDownloads();
-        ToolTipService.SetToolTip(ReadAllButton, "清除消息和私信的全部未读提醒");
+        SetFloatingToolTip(ReadAllButton, "清除消息和私信的全部未读提醒");
         foreach (var notice in new[] { Notice, PlayerNotice })
         {
             SetNoticeIcon(notice);

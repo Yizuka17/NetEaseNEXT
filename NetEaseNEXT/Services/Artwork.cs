@@ -45,7 +45,13 @@ public static class Artwork
         if (!MatchesContext(image, uri)) return;
         if (!SameImage(GetUri(image), uri)) SetUri(image, uri);
         else uri = GetUri(image); // Preserve bindings on a returning/recycled card.
-        Assign(image, States.GetOrCreateValue(image), uri, source);
+        var state = States.GetOrCreateValue(image);
+        if (state.Key != null && TrySnapshot(image, uri, out _)) return;
+        Assign(image, state, uri, source);
+        // A seed has no decode-size key. Resume or a connected animation can
+        // supply a thumbnail even when the URI did not change.
+        state.Key = null;
+        if (state.Load == null) QueueLoad(image);
     }
     private sealed class State { public CancellationTokenSource? Load; public string? Error, Key, SourceUri; public ImageSource? Snapshot; public bool Queued; }
     internal static bool SameImage(string? first, string? second)

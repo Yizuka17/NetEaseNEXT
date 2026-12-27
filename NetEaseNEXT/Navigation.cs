@@ -351,7 +351,18 @@ public sealed partial class MainWindow
     {
         if (_eventPictureOverlay != null) { CloseEventPictures(); return; }
         if (_fullScreen) { SetFullScreen(false); return; }
-        if (!_history.TryPop(out var route)) return;
+        if (!_history.TryPop(out var route))
+        {
+            // A session restored directly into the player has no previous route.
+            if (_view != "playing") return;
+            var target = _playback.Current?.IsLocal == true ? "local-playlist"
+                : _resumePlaylistId > 0 ? "playlist"
+                : _playback.Queue.Count > 0 ? "queue" : "discover";
+            _playlistId = _resumePlaylistId;
+            _playlistName = _resumePlaylistName;
+            await NavigateAsync(target, false, true);
+            return;
+        }
         if (_view == "local-playlist" && route.View == "local")
         {
             var id = _localPlaylistId;

@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Input;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Windows.UI.ViewManagement;
 
 namespace NetEaseNEXT;
@@ -35,11 +36,20 @@ public sealed partial class MainWindow
         FontHost.RequestedTheme = Root.RequestedTheme = theme;
         RefreshThemeSurfaces();
     }
-    private void NativeContextFlyoutOpening(object? sender, object args)
+    private void PrepareNativeFlyout(FlyoutBase? flyout)
+    {
+        if (flyout == null) return;
+        flyout.Opening -= NativeFlyoutOpening;
+        flyout.Opening += NativeFlyoutOpening;
+        flyout.Opened -= Popup_Opened;
+        flyout.Opened += Popup_Opened;
+    }
+    private void NativeFlyoutOpening(object? sender, object args)
     {
         if (sender is FlyoutBase flyout)
         {
-            PrepareFlyoutTheme(flyout);
+            // MediaTransportControls supplies its own layout and popup placement.
+            if (flyout is not Flyout) PrepareFlyoutTheme(flyout, flyout.Target);
             if (!flyout.ShouldConstrainToRootBounds) flyout.SystemBackdrop = FloatingWindowBackdrop(flyout.SystemBackdrop);
         }
     }
@@ -64,11 +74,42 @@ public sealed partial class MainWindow
     private CornerRadius _floatingCorner, _tooltipCorner;
     private bool _floatingCornersReady;
     private bool _hasCustomFloatingCorner;
-    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ToolTip, object> _floatingTooltips = new();
+    private sealed class ToolTipSurface { public Popup? Popup; }
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ToolTip, ToolTipSurface> _floatingTooltips = new();
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Border, object> _dialogShadows = new();
+    private ToolTip SetFloatingToolTip(FrameworkElement owner, string label)
+    {
+        if (ToolTipService.GetToolTip(owner) is ToolTip existing)
+        {
+            if (!Equals(existing.Content, label)) existing.Content = label;
+            return existing;
+        }
+        var tip = new ToolTip { Content = label };
+        PrepareFloatingToolTip(tip);
+        ToolTipService.SetToolTip(owner, tip);
+        return tip;
+    }
     private void PrepareFloatingToolTip(ToolTip tip)
     {
-        if (_floatingTooltips.TryAdd(tip, new object())) tip.Opened += (_, _) => { RefreshFloatingCorners(); ApplyPopupTheme(tip); };
+        var state = new ToolTipSurface();
+        if (!_floatingTooltips.TryAdd(tip, state)) return;
+        RefreshFloatingCorners();
+        ApplyPopupMaterial(tip);
+        tip.Opened += (_, _) =>
+        {
+            RefreshFloatingCorners();
+            // ToolTipService creates its own popup, even for tips constrained
+            // to the owner. Attach the controller to that actual popup.
+            if (tip.XamlRoot is { } root)
+                state.Popup = VisualTreeHelper.GetOpenPopupsForXamlRoot(root).FirstOrDefault(p => ReferenceEquals(p.Child, tip));
+            ApplyPopupTheme(tip);
+        };
+        tip.Closed += (_, _) =>
+        {
+            if (state.Popup is { } popup) popup.SystemBackdrop = null;
+            state.Popup = null;
+            tip.Background = FloatingBackground();
+        };
     }
     private void RefreshFloatingCorners()
     {
@@ -90,14 +131,14 @@ public sealed partial class MainWindow
         try { return await pick(); }
         finally { _dialogPickerDepth--; }
     }
+    private Popup? _dialogPopup;
+    private Popup? _dialogInput;
     private Brush FloatingBackground()
     {
         if (new AccessibilitySettings().HighContrast) return (Brush)Application.Current.Resources["SystemControlBackgroundChromeMediumLowBrush"];
         var dark = Root.ActualTheme == ElementTheme.Dark;
         var color = dark ? Windows.UI.Color.FromArgb(255, 44, 44, 44) : Windows.UI.Color.FromArgb(255, 252, 252, 252);
         var value = _settings.UsesSystemMaterial("Acrylic") ? Services.AdjustableBackdrop.DefaultTransparency : Services.AdjustableBackdrop.Normalize(_settings.AcrylicTransparency);
-        // Keep floating surfaces slightly denser than the page, using the WinUI
-        // in-app acrylic palette rather than a semi-transparent solid fill.
         var preset = Services.AdjustableBackdrop.DefaultTransparency;
         var tint = dark ? .15 : .08;
         var opacity = value <= preset ? tint + (1 - tint) * (1 - value / preset) : tint * (1 - .55 * (value - preset) / (100 - preset));
@@ -105,23 +146,18 @@ public sealed partial class MainWindow
         {
             TintColor = color,
             FallbackColor = dark ? color : Windows.UI.Color.FromArgb(255, 249, 249, 249),
-            TintOpacity = opacity
+            TintOpacity = Services.FloatingAcrylic.TintOpacity(opacity)
         };
     }
-    private Brush FloatingWindowTint()
-    {
-        if (new AccessibilitySettings().HighContrast) return (Brush)Application.Current.Resources["SystemControlBackgroundChromeMediumLowBrush"];
-        var dark = Root.ActualTheme == ElementTheme.Dark;
-        var value = _settings.UsesSystemMaterial("Acrylic") ? Services.AdjustableBackdrop.DefaultTransparency : Services.AdjustableBackdrop.Normalize(_settings.AcrylicTransparency);
-        var blend = Math.Max(0, 1 - value / Services.AdjustableBackdrop.DefaultTransparency);
-        var alpha = (byte)Math.Round(24 + 231 * blend);
-        return new SolidColorBrush(Windows.UI.Color.FromArgb(alpha, (byte)(dark ? 44 : 249), (byte)(dark ? 44 : 249), (byte)(dark ? 44 : 249)));
-    }
-    private SystemBackdrop FloatingWindowBackdrop(SystemBackdrop? current)
+    private Brush FloatingWindowTint() => Services.FloatingAcrylic.WindowTint(_settings, Root.ActualTheme);
+    private SystemBackdrop FloatingWindowBackdrop(SystemBackdrop? current, DesktopAcrylicKind variant = DesktopAcrylicKind.Default)
     {
         if (current is Services.AdjustableBackdrop backdrop)
         { backdrop.UpdateMaterial("Acrylic", _settings.AcrylicTransparency, _settings.UsesSystemMaterial("Acrylic"), Root.ActualTheme); return backdrop; }
-        return new Services.AdjustableBackdrop("Acrylic", _settings.AcrylicTransparency, _settings.UsesSystemMaterial("Acrylic"), Root.ActualTheme, transient: true);
+        return new Services.AdjustableBackdrop("Acrylic", _settings.AcrylicTransparency, _settings.UsesSystemMaterial("Acrylic"), Root.ActualTheme, transient: true)
+        {
+            AcrylicVariant = variant
+        };
     }
     private sealed class SelectorSurfaceState { public bool Applying; public Popup? Popup; }
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<ComboBox, SelectorSurfaceState> _selectorSurfaces = new();
@@ -140,7 +176,8 @@ public sealed partial class MainWindow
         state.Applying = true;
         try
         {
-            combo.Resources["ComboBoxDropDownBackground"] = brush ?? FloatingBackground();
+            brush ??= FloatingBackground();
+            combo.Resources["ComboBoxDropDownBackground"] = brush;
             if (!combo.Resources.TryGetValue("ComboBoxDropdownBorderThickness", out var stroke) || stroke is not Thickness thickness || thickness != FloatingStroke) combo.Resources["ComboBoxDropdownBorderThickness"] = FloatingStroke;
             if (!combo.IsLoaded) return;
             if (VisualTreeHelper.GetChildrenCount(combo) == 0) combo.ApplyTemplate();
@@ -153,6 +190,8 @@ public sealed partial class MainWindow
                 popup.Opened += SelectorPopupOpened;
             }
             if (!popup.ShouldConstrainToRootBounds) popup.SystemBackdrop = FloatingWindowBackdrop(popup.SystemBackdrop);
+            if (popup.IsOpen && popup.Child is { } child && FindDescendant<Border>(child, b => b.Name == "PopupBorder") is { } border)
+                ApplySelectorBorder(border, brush);
         }
         finally { state.Applying = false; }
     }
@@ -164,51 +203,85 @@ public sealed partial class MainWindow
         if (sender is Popup { Child: { } child } && FindDescendant<ScrollViewer>(child) is { } scroll && _popupTypographyScrollers.TryAdd(scroll, new object()))
             scroll.ViewChanged += PopupTypographyScrolled;
     }
+    private void ApplySelectorBorder(Border border, Brush brush)
+    {
+        border.Background = brush;
+        border.BorderThickness = FloatingStroke;
+        border.CornerRadius = _floatingCorner;
+        border.BackgroundSizing = BackgroundSizing.OuterBorderEdge;
+        border.UseLayoutRounding = true;
+    }
     private void ApplyPopupMaterial(DependencyObject element, Brush? brush = null)
     {
         brush ??= FloatingBackground();
-        if (element is ContentDialog dialog) { dialog.Background = brush; dialog.BorderThickness = FloatingStroke; dialog.CornerRadius = _floatingCorner; }
+        if (element is ContentDialog dialog)
+        {
+            if (_dialogPopup?.Child is Grid host && host.Children.Contains(dialog))
+            {
+                _dialogPopup.SystemBackdrop = FloatingWindowBackdrop(_dialogPopup.SystemBackdrop, DesktopAcrylicKind.Thin);
+                host.RequestedTheme = Root.ActualTheme;
+                host.CornerRadius = _floatingCorner;
+                dialog.Background = FloatingWindowTint();
+                dialog.BorderBrush = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+            }
+            else dialog.Background = brush;
+            dialog.BorderThickness = FloatingStroke;
+            dialog.CornerRadius = _floatingCorner;
+        }
         else if (element is MenuFlyoutPresenter menu) { menu.Background = FloatingWindowTint(); menu.BorderThickness = FloatingStroke; menu.CornerRadius = _floatingCorner; }
         else if (element is FlyoutPresenter flyout)
         {
-            flyout.Background = brush;
+            var separateWindow = flyout.XamlRoot is { } root && VisualTreeHelper.GetOpenPopupsForXamlRoot(root)
+                .Any(p => ReferenceEquals(p.Child, flyout) && !p.ShouldConstrainToRootBounds);
+            flyout.Background = separateWindow ? FloatingWindowTint() : brush;
             flyout.BorderThickness = FloatingStroke;
             flyout.CornerRadius = _floatingCorner;
         }
-        else if (element is CommandBar commands) { commands.Background = FloatingWindowTint(); commands.BorderThickness = FloatingStroke; }
+        else if (element is CommandBarFlyoutCommandBar commands) { commands.Background = FloatingWindowTint(); commands.BorderThickness = FloatingStroke; }
         else if (element is ComboBox combo) ApplySelectorMaterial(combo, brush);
-        else if (element is Border { Name: "PopupBorder" } border)
-        {
-            border.Background = brush; border.BorderThickness = FloatingStroke; border.CornerRadius = _floatingCorner;
-            border.BackgroundSizing = BackgroundSizing.OuterBorderEdge; border.UseLayoutRounding = true;
-        }
+        else if (element is Border { Name: "PopupBorder" } border) ApplySelectorBorder(border, brush);
         else if (element is Border { Name: "BackgroundElement" } frame && _dialog != null && ReferenceEquals(FindDescendant<Border>(_dialog, b => b.Name == "BackgroundElement"), frame))
         {
             // Paint acrylic underneath the translucent stroke. Insetting the
             // fill exposes a fringe at fractional-DPI rounded edges.
             frame.BackgroundSizing = BackgroundSizing.OuterBorderEdge; frame.UseLayoutRounding = true;
-            // Keep the native shadow at flyout elevation. ContentDialog's
-            // default 128-DIP elevation creates a wide halo in in-app acrylic.
-            frame.Shadow ??= new ThemeShadow();
+            // A separate popup already has its own window edge. The default
+            // ContentDialog shadow would add a second dark ring inside it.
+            var separateWindow = _dialogPopup != null;
+            ApplyDialogElevation(frame, separateWindow);
             if (_dialogShadows.TryAdd(frame, new object()))
-                frame.SizeChanged += static (sender, _) =>
-                {
-                    // Native content remeasurement can restore its default
-                    // elevation after Opened (for example, a loaded ComboBox).
-                    var border = (Border)sender;
-                    if (border.Translation.Z != 32) border.Translation = new(border.Translation.X, border.Translation.Y, 32);
-                };
-            frame.Translation = new(frame.Translation.X, frame.Translation.Y, 32);
+                frame.SizeChanged += (_, _) => ApplyDialogElevation(frame, separateWindow);
         }
-        else if (element is ToolTip tip) { tip.Background = brush; tip.BorderThickness = FloatingStroke; tip.CornerRadius = _tooltipCorner; }
+        else if (element is ToolTip tip)
+        {
+            if (_floatingTooltips.TryGetValue(tip, out var state) && state.Popup is { } popup
+                && DesktopAcrylicController.IsSupported() && !new AccessibilitySettings().HighContrast)
+            {
+                popup.SystemBackdrop = FloatingWindowBackdrop(popup.SystemBackdrop, DesktopAcrylicKind.Thin);
+                tip.Background = FloatingWindowTint();
+            }
+            else tip.Background = brush;
+            tip.BorderThickness = FloatingStroke;
+            tip.CornerRadius = _tooltipCorner;
+        }
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++) ApplyPopupMaterial(VisualTreeHelper.GetChild(element, i), brush);
+    }
+    private static void ApplyDialogElevation(Border frame, bool separateWindow)
+    {
+        if (separateWindow) frame.Shadow = null;
+        else frame.Shadow ??= new ThemeShadow();
+        var elevation = separateWindow ? 0 : 32;
+        if (frame.Translation.Z != elevation)
+            frame.Translation = new(frame.Translation.X, frame.Translation.Y, elevation);
     }
     private void ApplyFloatingMaterials()
     {
         RefreshFloatingCorners();
         var brush = FloatingBackground();
-        Notice.Background = PlayerNotice.Background = FloatingBackground();
-        if (_eventPictureOverlay != null) _eventPictureOverlay.Background = FloatingBackground();
+        // WinUI creates some tooltips itself, such as the slider value tip.
+        Application.Current.Resources["ToolTipBackgroundBrush"] = brush;
+        Notice.Background = PlayerNotice.Background = brush;
+        if (_eventPictureOverlay != null) _eventPictureOverlay.Background = brush;
         Notice.BorderThickness = PlayerNotice.BorderThickness = FloatingStroke;
         foreach (var notice in new[] { Notice, PlayerNotice })
             if (_hasCustomFloatingCorner) notice.CornerRadius = _floatingCorner; else notice.ClearValue(Control.CornerRadiusProperty);
@@ -247,8 +320,14 @@ public sealed partial class MainWindow
         dialog.PrimaryButtonStyle = TouchStyle(dialog.PrimaryButtonStyle ?? (dialog.DefaultButton == ContentDialogButton.Primary ? (Style)Application.Current.Resources["AccentButtonStyle"] : null));
         dialog.SecondaryButtonStyle = TouchStyle(dialog.SecondaryButtonStyle);
         dialog.CloseButtonStyle = TouchStyle(dialog.CloseButtonStyle);
-        ApplyPopupTheme(dialog);
         dialog.XamlRoot = Root.XamlRoot;
+        // Keep the video surface on its original XAML host. Moving it into an
+        // independent popup can crash WinUI when the player is detached.
+        if (dialog.Content is not MediaPlayerElement
+            && DesktopAcrylicController.IsSupported()
+            && !new AccessibilitySettings().HighContrast)
+            return await ShowAcrylicDialogAsync(dialog, lightDismiss);
+        ApplyPopupTheme(dialog);
         var inputSurfaces = new HashSet<UIElement>();
         var outsideInput = new Microsoft.UI.Xaml.Shapes.Rectangle { Name = "DialogOutsideInput", Fill = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
         Border? background = null;
@@ -316,6 +395,70 @@ public sealed partial class MainWindow
             dialog.ClearValue(FrameworkElement.RequestedThemeProperty);
         }
     }
+    private async Task<ContentDialogResult> ShowAcrylicDialogAsync(ContentDialog dialog, bool lightDismiss)
+    {
+        // Limit the native acrylic window to the dialog. A separate transparent
+        // input layer keeps the rest of the owner modal without blurring it.
+        var host = new Grid();
+        var popup = new Popup { XamlRoot = Root.XamlRoot, ShouldConstrainToRootBounds = false, Child = host };
+        var input = new Microsoft.UI.Xaml.Shapes.Rectangle
+        {
+            Name = "SmokeLayerBackground", Fill = new SolidColorBrush(Microsoft.UI.Colors.Transparent)
+        };
+        var shield = new Popup { XamlRoot = Root.XamlRoot, ShouldConstrainToRootBounds = true, Child = input };
+        void Resize(object? sender, SizeChangedEventArgs? args)
+        {
+            input.Width = Root.ActualWidth;
+            input.Height = Root.ActualHeight;
+            host.MaxWidth = Math.Max(0, Root.ActualWidth - 32);
+            host.MaxHeight = Math.Max(0, Root.ActualHeight - 32);
+            popup.HorizontalOffset = (Root.ActualWidth - host.ActualWidth) / 2;
+            popup.VerticalOffset = (Root.ActualHeight - host.ActualHeight) / 2;
+        }
+        void Pressed(object sender, PointerRoutedEventArgs args)
+        {
+            args.Handled = true;
+            DismissDialogFromOutside(dialog, lightDismiss);
+        }
+        void Opened(ContentDialog sender, ContentDialogOpenedEventArgs args)
+        {
+            ApplyPopupTheme(dialog);
+            _dialogSurfaceReady = FindDescendant<Border>(dialog, b => b.Name == "BackgroundElement") != null;
+        }
+        _dialogPopup = popup;
+        _dialogInput = shield;
+        try
+        {
+            host.Children.Add(dialog);
+            ApplyPopupTheme(dialog);
+            input.PointerPressed += Pressed;
+            dialog.Opened += Opened;
+            Root.SizeChanged += Resize;
+            host.SizeChanged += Resize;
+            Resize(null, null);
+            shield.IsOpen = true;
+            popup.IsOpen = true;
+            // ShowAsync creates the template and installs its 128-DIP shadow
+            // synchronously. Opened fires only after the entry animation.
+            var showing = dialog.ShowAsync(ContentDialogPlacement.InPlace);
+            ApplyPopupMaterial(dialog);
+            return await showing;
+        }
+        finally
+        {
+            _dialogSurfaceReady = false;
+            Root.SizeChanged -= Resize;
+            host.SizeChanged -= Resize;
+            dialog.Opened -= Opened;
+            input.PointerPressed -= Pressed;
+            popup.IsOpen = shield.IsOpen = false;
+            popup.SystemBackdrop = null;
+            host.Children.Clear();
+            popup.Child = shield.Child = null;
+            _dialogPopup = _dialogInput = null;
+            dialog.ClearValue(FrameworkElement.RequestedThemeProperty);
+        }
+    }
     private void Popup_Opened(object? sender, object args)
     {
         foreach (var root in FloatingXamlRoots())
@@ -327,17 +470,26 @@ public sealed partial class MainWindow
     private void ShowThemedFlyout(FlyoutBase flyout, FrameworkElement anchor)
     {
         _activeFlyout?.Hide(); _activeFlyout = flyout;
-        PrepareFlyoutTheme(flyout);
+        PrepareFlyoutTheme(flyout, anchor);
         if (!flyout.ShouldConstrainToRootBounds) flyout.SystemBackdrop = FloatingWindowBackdrop(flyout.SystemBackdrop);
         flyout.Opened += Popup_Opened;
         flyout.Closed += Closed;
         void Closed(object? sender, object args) { flyout.Opened -= Popup_Opened; flyout.Closed -= Closed; if (ReferenceEquals(_activeFlyout, flyout)) _activeFlyout = null; }
         flyout.ShowAt(anchor);
     }
-    private void PrepareFlyoutTheme(FlyoutBase flyout)
+    private bool IsInsideDialogPopup(FrameworkElement? anchor)
+    {
+        if (_dialogPopup == null) return false;
+        for (DependencyObject? element = anchor; element != null; element = VisualTreeHelper.GetParent(element))
+            if (ReferenceEquals(element, _dialog)) return true;
+        return false;
+    }
+    private void PrepareFlyoutTheme(FlyoutBase flyout, FrameworkElement? anchor = null)
     {
         RefreshFloatingCorners();
-        flyout.ShouldConstrainToRootBounds = flyout is Flyout;
+        // A constrained flyout is drawn in the root window, below the
+        // independent dialog. A child needs its own popup above its anchor.
+        flyout.ShouldConstrainToRootBounds = flyout is Flyout && !IsInsideDialogPopup(anchor);
         if (flyout is MenuFlyout menu)
         {
             var style = new Style(typeof(MenuFlyoutPresenter)) { BasedOn = (Style)Application.Current.Resources["DefaultMenuFlyoutPresenterStyle"] };
@@ -350,7 +502,7 @@ public sealed partial class MainWindow
         {
             var style = new Style(typeof(FlyoutPresenter)) { BasedOn = (Style)Application.Current.Resources["DefaultFlyoutPresenterStyle"] };
             style.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, Root.ActualTheme));
-            style.Setters.Add(new Setter(Control.BackgroundProperty, FloatingBackground()));
+            style.Setters.Add(new Setter(Control.BackgroundProperty, flyout.ShouldConstrainToRootBounds ? FloatingBackground() : FloatingWindowTint()));
             style.Setters.Add(new Setter(Control.BorderThicknessProperty, FloatingStroke));
             plain.FlyoutPresenterStyle = style;
         }

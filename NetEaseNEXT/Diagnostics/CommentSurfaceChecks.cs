@@ -26,8 +26,8 @@ public sealed partial class MainWindow
             var frame = FindDescendant<Border>(_dialog!, b => b.Name == "BackgroundElement")!;
             var command = FindDescendant<Grid>(_dialog!, g => g.Name == "CommandSpace")!;
             var content = FindDescendant<ScrollViewer>(_dialog!, s => s.Name == "ContentScrollViewer")!;
-            check(name + " uses one themed native surface", frame.Background is AcrylicBrush && command.Visibility == Visibility.Collapsed, new { frame.ActualWidth, frame.ActualHeight, frame.Translation.Z, background = frame.Background.GetType().Name, commands = command.Visibility.ToString(), commandHeight = command.ActualHeight, contentHeight = content.ActualHeight, theme = _dialog!.ActualTheme.ToString() });
-            check(name + " retains its native shadow and dark/light theme", frame.Shadow is ThemeShadow && frame.Translation.Z == 32 && _dialog!.ActualTheme == Root.ActualTheme, null);
+            check(name + " uses one themed native surface", DialogHasAcrylic && command.Visibility == Visibility.Collapsed, new { frame.ActualWidth, frame.ActualHeight, frame.Translation.Z, background = frame.Background.GetType().Name, commands = command.Visibility.ToString(), commandHeight = command.ActualHeight, contentHeight = content.ActualHeight, theme = _dialog!.ActualTheme.ToString() });
+            check(name + " retains its popup edges and dark/light theme", HasDialogEdges(frame) && _dialog!.ActualTheme == Root.ActualTheme, null);
             if (!inspect) return;
             await File.WriteAllTextAsync(Path.Combine(directory, "stage.txt"), name);
             var release = Path.Combine(directory, name + ".continue");

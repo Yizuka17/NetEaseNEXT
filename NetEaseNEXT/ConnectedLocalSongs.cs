@@ -40,7 +40,7 @@ public sealed partial class MainWindow
         DownloadCheck.Visibility = downloaded == null ? Visibility.Collapsed : Visibility.Visible;
         DownloadCurrentButton.IsEnabled = track != null && (!track.IsLocal || SourceSongId(track) > 0);
         var label = downloaded == null ? "下载" : "已下载" + AudioQuality.Name(downloaded.Level) + "，点击升级音质";
-        AutomationProperties.SetName(DownloadCurrentButton, label); ToolTipService.SetToolTip(DownloadCurrentButton, label);
+        AutomationProperties.SetName(DownloadCurrentButton, label); SetFloatingToolTip(DownloadCurrentButton, label);
     }
     private void LocalOnlineInfo_Changed(object sender, RoutedEventArgs args)
     {

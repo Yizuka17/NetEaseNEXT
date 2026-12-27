@@ -28,10 +28,7 @@ internal sealed class WinUITrayMenu(SettingsStore settings, Action<FrameworkElem
             RequestedTheme = theme, MinWidth = 160, Padding = new Thickness(4, 3, 4, 3), CornerRadius = corners,
             BorderThickness = new(0), IsDefaultShadowEnabled = false, UseLayoutRounding = true
         };
-        var value = settings.UsesSystemMaterial("Acrylic") ? AdjustableBackdrop.DefaultTransparency : AdjustableBackdrop.Normalize(settings.AcrylicTransparency);
-        var alpha = (byte)Math.Round(24 + 231 * Math.Max(0, 1 - value / AdjustableBackdrop.DefaultTransparency));
-        var shade = (byte)(theme == ElementTheme.Dark ? 44 : 249);
-        presenter.Background = new SolidColorBrush(Windows.UI.Color.FromArgb(alpha, shade, shade, shade));
+        presenter.Background = FloatingAcrylic.WindowTint(settings, theme);
         void Add(string label, string glyph, int command)
         {
             var item = new MenuFlyoutItem

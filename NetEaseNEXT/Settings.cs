@@ -210,6 +210,11 @@ public sealed partial class MainWindow
         }
         if (element is TextBlock text)
         {
+            if (text.IsTextSelectionEnabled)
+            {
+                PrepareNativeFlyout(text.ContextFlyout);
+                PrepareNativeFlyout(text.SelectionFlyout);
+            }
             var metrics = _textMetrics.GetValue(text, _ => new TextMetrics(
                 text.ReadLocalValue(TextBlock.FontSizeProperty) is double localSize ? localSize : TextStyleValue(text.Style, TextBlock.FontSizeProperty) is double styleSize ? styleSize : 14,
                 text.ReadLocalValue(TextBlock.FontWeightProperty) is Windows.UI.Text.FontWeight localWeight ? localWeight.Weight : TextStyleValue(text.Style, TextBlock.FontWeightProperty) is Windows.UI.Text.FontWeight styleWeight ? styleWeight.Weight : (ushort)400));
@@ -234,14 +239,13 @@ public sealed partial class MainWindow
             control.FontFamily = family;
             control.FontWeight = new Windows.UI.Text.FontWeight { Weight = (ushort)Math.Max(metrics.Weight, _settings.TextFontWeight) };
             if (control is ListViewBase list) { list.ContainerContentChanging -= TypographyContainerContentChanging; list.ContainerContentChanging += TypographyContainerContentChanging; }
+            if (control is ToolTip ownTip) PrepareFloatingToolTip(ownTip);
             var tooltip = ToolTipService.GetToolTip(control);
-            if (tooltip is string label && label.Length > 0) { tooltip = new ToolTip { Content = label }; ToolTipService.SetToolTip(control, tooltip); }
+            if (tooltip is string label && label.Length > 0) tooltip = SetFloatingToolTip(control, label);
             if (tooltip is ToolTip tip && !ReferenceEquals(tip, control)) { PrepareFloatingToolTip(tip); ApplyTextFont(tip, family); }
-            if (control.ContextFlyout is { } context)
-            {
-                context.Opening -= NativeContextFlyoutOpening; context.Opening += NativeContextFlyoutOpening;
-                context.Opened -= Popup_Opened; context.Opened += Popup_Opened;
-            }
+            PrepareNativeFlyout(control.ContextFlyout);
+            if (control is TextBox input) PrepareNativeFlyout(input.SelectionFlyout);
+            if (control is AppBarButton button) PrepareNativeFlyout(button.Flyout);
             if (control is ComboBox combo) ApplySelectorMaterial(combo);
         }
         for (var index = 0; index < VisualTreeHelper.GetChildrenCount(element); index++) ApplyTextFont(VisualTreeHelper.GetChild(element, index), family);
@@ -312,7 +316,8 @@ public sealed partial class MainWindow
         TransparencySlider.IsEnabled = supported;
         ResetMaterialButton.IsEnabled = supported && !atDefault;
         TransparencyValue.Text = !supported ? "" : atDefault ? $"{AdjustableBackdrop.DefaultTransparency:0}%（系统默认）" : $"{transparency:0}%";
-        MaterialHint.Text = !supported && _settings.Backdrop != "Solid" ? "当前系统不支持此材质，已使用纯色背景" : _settings.Backdrop.StartsWith("Mica") ? "Mica 从桌面壁纸取色，不是实时透视。" : _settings.Backdrop == "Acrylic" ? "窗口未激活或系统关闭透明效果时，会使用纯色背景。" : "";
+        MaterialHint.Text = !supported && _settings.Backdrop != "Solid" ? "当前系统不支持此材质，已使用纯色背景"
+            : _settings.Backdrop == "Acrylic" ? "窗口未激活或系统关闭透明效果时，会使用纯色背景。" : "";
         MaterialHint.Visibility = MaterialHint.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ApplyFloatingMaterials();
     }

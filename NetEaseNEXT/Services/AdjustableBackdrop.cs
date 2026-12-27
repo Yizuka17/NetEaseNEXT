@@ -11,6 +11,7 @@ public sealed class AdjustableBackdrop(string kind, double transparency, bool sy
 {
     internal const double DefaultTransparency = 65;
     internal string Kind => kind;
+    internal DesktopAcrylicKind AcrylicVariant { get; init; } = DesktopAcrylicKind.Default;
     internal bool UsesSystemDefaults => systemDefaults || Normalize(transparency) == DefaultTransparency;
     internal double SolidBlend => systemDefaults ? 0 : Math.Max(0, 1 - Normalize(transparency) / DefaultTransparency);
     private bool UsesNativeController => systemDefaults || Normalize(transparency) <= DefaultTransparency;
@@ -42,7 +43,7 @@ public sealed class AdjustableBackdrop(string kind, double transparency, bool sy
         if (kind == "Solid") return;
         if (kind == "Acrylic")
         {
-            _acrylic = new DesktopAcrylicController();
+            _acrylic = new DesktopAcrylicController { Kind = AcrylicVariant };
             _acrylic.SetSystemBackdropConfiguration(_configuration);
             _acrylic.AddSystemBackdropTarget(target);
         }
@@ -71,6 +72,10 @@ public sealed class AdjustableBackdrop(string kind, double transparency, bool sy
     {
         _mica?.ResetProperties();
         _acrylic?.ResetProperties();
+        // Thin acrylic uses a bright neutral in dark mode. Adjust only the
+        // tint color so the system's blur and luminosity stay intact.
+        if (_acrylic != null && AcrylicVariant == DesktopAcrylicKind.Thin && theme == ElementTheme.Dark)
+            _acrylic.TintColor = Color.FromArgb(255, 64, 64, 64);
     }
 
     private void RefreshNativeProfile()

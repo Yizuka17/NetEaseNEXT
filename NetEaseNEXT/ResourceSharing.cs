@@ -150,7 +150,7 @@ public sealed partial class MainWindow
         if (filePath != null)
         {
             var file = new MenuFlyoutItem { Text = "分享文件", Icon = IconFonts.Action("\uE72D") };
-            ToolTipService.SetToolTip(file, Path.GetFileName(filePath));
+            SetFloatingToolTip(file, Path.GetFileName(filePath));
             file.Click += async (_, _) => await ShowFileShareAsync(filePath, title ?? resource?.Name ?? Path.GetFileNameWithoutExtension(filePath)); menu.Items.Add(file);
         }
         if (resource?.CanPublish == true)

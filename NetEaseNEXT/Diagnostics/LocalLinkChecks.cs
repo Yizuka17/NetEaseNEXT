@@ -113,12 +113,15 @@ public sealed partial class MainWindow
             await Wait(() => _dialogSurfaceReady);
             var micaSupported = Microsoft.UI.Composition.SystemBackdrops.MicaController.IsSupported();
             check("Main Mica choice is preserved while dialogs stay acrylic", _settings.Backdrop == "Mica" &&
-                (micaSupported ? SystemBackdrop is AdjustableBackdrop { Kind: "Mica" } : SystemBackdrop == null) && _dialog!.Background is AcrylicBrush, null);
+                (micaSupported ? SystemBackdrop is AdjustableBackdrop { Kind: "Mica" } : SystemBackdrop == null) && DialogHasAcrylic, null);
             var originalTransparency = _settings.AcrylicTransparency; var originalDefault = _settings.AcrylicSystemMaterial;
             foreach (var value in new[] { 0d, 65d, 100d })
             {
                 _settings.AcrylicTransparency = value; _settings.AcrylicSystemMaterial = false; ApplyMaterial(Root.ActualTheme);
-                check("Open dialog follows acrylic transparency " + value, _dialog!.Background is AcrylicBrush acrylic && acrylic.TintOpacity is >= 0 and <= 1 && acrylic.TintColor.A == 255, null);
+                var expectedAlpha = value == 0 ? 255 : 59;
+                check("Open dialog follows acrylic transparency " + value, DialogHasAcrylic &&
+                    (_dialog!.Background is AcrylicBrush { TintOpacity: >= 0 and <= 1 }
+                    || _dialog.Background is SolidColorBrush tint && tint.Color.A == expectedAlpha), null);
             }
             _settings.AcrylicTransparency = originalTransparency; _settings.AcrylicSystemMaterial = originalDefault; ApplyMaterial(Root.ActualTheme);
             await SaveLibraryImageAsync(_dialog!, "song-information-name-links.png");

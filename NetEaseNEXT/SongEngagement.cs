@@ -29,12 +29,12 @@ public sealed partial class MainWindow
         HeartButton.IsEnabled = !_heartWriting && track != null && OnlineSongId(track) > 0 && localVisible;
         SongCommentsButton.IsEnabled = track != null && SongCommentsSource(track) != null && localVisible;
         var commentLabel = track?.PodcastId > 0 ? "单集评论" : "歌曲评论";
-        AutomationProperties.SetName(SongCommentsButton, commentLabel); ToolTipService.SetToolTip(SongCommentsButton, commentLabel);
+        AutomationProperties.SetName(SongCommentsButton, commentLabel); SetFloatingToolTip(SongCommentsButton, commentLabel);
         RedCountText.Text = _redCount is long count ? CountText(count) : "—";
         HeartIcon.Glyph = _songLiked ? "\uEB52" : "\uEB51";
         if (_songLiked) HeartIcon.Foreground = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 222, 65, 85)); else HeartIcon.ClearValue(FontIcon.ForegroundProperty);
         AutomationProperties.SetName(HeartButton, _songLiked ? "取消红心" : "红心");
-        ToolTipService.SetToolTip(HeartButton, (_songLiked ? "取消红心" : "红心") + (_redCount is long total ? "\n" + total.ToString("N0") : ""));
+        SetFloatingToolTip(HeartButton, (_songLiked ? "取消红心" : "红心") + (_redCount is long total ? "\n" + total.ToString("N0") : ""));
     }
     private Task LoadSongEngagementAsync(Track track, ApiClient? source = null)
     {

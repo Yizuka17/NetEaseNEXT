@@ -27,8 +27,11 @@ public sealed partial class MainWindow
     private readonly SelectionMotionState _trackSelectionMotion = new(), _queueSelectionMotion = new(), _sidebarSelectionMotion = new();
     private readonly HashSet<ScrollViewer> _selectionScrollers = [];
     private readonly HashSet<ScrollViewer> _sidebarSelectionScrollers = [];
+    private readonly DispatcherTimer _sidebarClipTimer = new() { Interval = FluentMotion.Duration };
+    private Windows.Foundation.Rect _sidebarViewport;
     private void InitializeSelectionMotion()
     {
+        _sidebarClipTimer.Tick += (_, _) => RestoreSidebarClip();
         Nav.SelectionChanged += (_, _) => UpdateSidebarSelection(true);
         Nav.LayoutUpdated += (_, _) => UpdateSidebarSelection(false);
         Nav.Unloaded += (_, _) => UpdateSidebarSelection(false);
@@ -99,6 +102,7 @@ public sealed partial class MainWindow
     }
     private void StopSelectionMotion()
     {
+        RestoreSidebarClip();
         foreach (var marker in new[] { TrackSelectionIndicator, QueueSelectionIndicator, SidebarSelectionIndicator })
         {
             ElementCompositionPreview.SetIsTranslationEnabled(marker, true);
@@ -116,11 +120,21 @@ public sealed partial class MainWindow
         UpdateSelectionIndicator(TrackList, animate);
         UpdateSelectionIndicator(QueueList, animate);
     }
+    private void RestoreSidebarClip()
+    {
+        if (!_sidebarClipTimer.IsEnabled) return;
+        _sidebarClipTimer.Stop();
+        SetIndicatorClip(SidebarSelectionClip, _sidebarViewport);
+    }
     private void UpdateSidebarSelection(bool animate)
     {
         var marker = SidebarSelectionIndicator; var state = _sidebarSelectionMotion;
         if (_hidden || Nav.Visibility != Visibility.Visible || !Nav.IsLoaded || Nav.DisplayMode == NavigationViewDisplayMode.Minimal && !Nav.IsPaneOpen || Nav.SelectedItem is not NavigationViewItem item || !item.IsLoaded)
-        { marker.Visibility = Visibility.Collapsed; state.Item = null; state.Y = double.NaN; StopIndicatorScroll(SidebarSelectionLayer, state); return; }
+        {
+            RestoreSidebarClip();
+            marker.Visibility = Visibility.Collapsed; state.Item = null; state.Y = double.NaN;
+            StopIndicatorScroll(SidebarSelectionLayer, state); return;
+        }
         // Locally loaded pages can complete navigation and force layout inside
         // the earlier SelectionChanged handler, before ours starts the motion.
         // Preserve the old anchor until the animated selection pass consumes it.
@@ -158,14 +172,15 @@ public sealed partial class MainWindow
             var origin = viewport.TransformToVisual(SidebarSelectionClip).TransformPoint(new());
             var slot = Microsoft.UI.Xaml.Controls.Primitives.LayoutInformation.GetLayoutSlot(content);
             bounds.X += origin.X + slot.X; bounds.Y += origin.Y + slot.Y;
-            SetIndicatorClip(SidebarSelectionClip, viewport.TransformToVisual(SidebarSelectionClip).TransformBounds(new(0, 0, viewport.ActualWidth, viewport.ActualHeight)));
+            _sidebarViewport = viewport.TransformToVisual(SidebarSelectionClip).TransformBounds(new(0, 0, viewport.ActualWidth, viewport.ActualHeight));
         }
         else
         {
             StopIndicatorScroll(SidebarSelectionLayer, state); state.Scroll = null;
             bounds = item.TransformToVisual(Nav).TransformBounds(new(0, 0, item.ActualWidth, item.ActualHeight));
-            SetIndicatorClip(SidebarSelectionClip, new(0, 0, Nav.ActualWidth, Nav.ActualHeight));
+            _sidebarViewport = new(0, 0, Nav.ActualWidth, Nav.ActualHeight);
         }
+        if (!_sidebarClipTimer.IsEnabled) SetIndicatorClip(SidebarSelectionClip, _sidebarViewport);
         var x = bounds.X + 2; var y = bounds.Y + (bounds.Height - marker.Height) / 2;
         if (ReferenceEquals(item, state.Item) && !changedOwner && Math.Abs(x - state.X) < .1 && Math.Abs(y - state.Y) < .1 && marker.Visibility == Visibility.Visible) return;
         ElementCompositionPreview.SetIsTranslationEnabled(marker, true);
@@ -174,6 +189,14 @@ public sealed partial class MainWindow
         {
             if (changedOwner)
             {
+                // Settings and the main items occupy separate scroll viewports.
+                // Keep the entire path visible until the indicator contracts.
+                var offset = owner?.VerticalOffset ?? 0;
+                var top = Math.Max(0, Math.Min(_sidebarViewport.Top, previous - offset));
+                var bottom = Math.Min(Nav.ActualHeight, Math.Max(_sidebarViewport.Bottom, previous - offset + marker.Height));
+                SetIndicatorClip(SidebarSelectionClip, new(_sidebarViewport.X, top, _sidebarViewport.Width, bottom - top));
+                _sidebarClipTimer.Stop();
+                _sidebarClipTimer.Start();
                 visual.StopAnimation("Translation"); visual.StopAnimation("Scale"); visual.Scale = Vector3.One;
                 visual.Properties.InsertVector3("Translation", new((float)state.X, (float)previous, 0));
             }
@@ -181,6 +204,7 @@ public sealed partial class MainWindow
         }
         else
         {
+            RestoreSidebarClip();
             visual.StopAnimation("Translation"); visual.StopAnimation("Scale"); visual.Scale = Vector3.One;
             visual.Properties.InsertVector3("Translation", new((float)x, (float)y, 0));
         }

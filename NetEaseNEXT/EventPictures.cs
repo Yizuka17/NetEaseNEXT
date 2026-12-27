@@ -29,7 +29,7 @@ public sealed partial class MainWindow
         {
             var button = new Button { Content = IconFonts.Create(glyph), Style = (Style)Application.Current.Resources["BareButtonStyle"] };
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, name);
-            ToolTipService.SetToolTip(button, name);
+            SetFloatingToolTip(button, name);
             return button;
         }
         var close = IconButton("\uE711", "关闭图片"); close.HorizontalAlignment = HorizontalAlignment.Right; close.VerticalAlignment = VerticalAlignment.Top; close.Margin = new(8);
@@ -38,7 +38,7 @@ public sealed partial class MainWindow
         var count = new TextBlock { Name = "EventPictureCount", Margin = new(20), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         var controls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Margin = new(12) };
         var smaller = new Button { Content = "−", Style = (Style)Application.Current.Resources["BareButtonStyle"] };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(smaller, "缩小"); ToolTipService.SetToolTip(smaller, "缩小");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(smaller, "缩小"); SetFloatingToolTip(smaller, "缩小");
         var larger = IconButton("\uE710", "放大");
         var reset = new Button { Content = "还原", Style = (Style)Application.Current.Resources["BareButtonStyle"] };
         foreach (var button in new[] { smaller, reset, larger }) controls.Children.Add(button);

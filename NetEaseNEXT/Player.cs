@@ -119,7 +119,7 @@ public sealed partial class MainWindow
             }
         }
         QualityButton.Content = _playback.Current?.IsLocal == true && _playback.CurrentQuality == "local" ? "本地" : Qualities.FirstOrDefault(q => q.Level == _playback.CurrentQuality).Name ?? "音质";
-        ToolTipService.SetToolTip(QualityButton, _playback.CurrentDownloadedPath != null ? "正在播放已下载的" + AudioQuality.Name(_playback.CurrentQuality) + "文件" : "播放音质");
+        SetFloatingToolTip(QualityButton, _playback.CurrentDownloadedPath != null ? "正在播放已下载的" + AudioQuality.Name(_playback.CurrentQuality) + "文件" : "播放音质");
         if (QueuePane.Visibility == Visibility.Visible) RefreshQueueList();
         if (_view == "queue" && !Tracks.Select(t => t.Id).SequenceEqual(_playback.Queue.Select(t => t.Id)))
         {
@@ -137,8 +137,10 @@ public sealed partial class MainWindow
     {
         if (_playback.Current is not Track track) return;
         NowTitle.Text = track.Title; RefreshSongCredits();
-        if (Artwork.TrySnapshot(MiniCover, track.Cover, out var snapshot)) Artwork.Seed(LargeCover, track.Cover, snapshot!);
-        else if (Artwork.GetUri(LargeCover) == track.Cover) Artwork.Refresh(LargeCover);
+        // A restore keeps the decoded large cover. Only seed a new destination
+        // from the footer while its full-size image is loading.
+        if (Artwork.GetUri(LargeCover) == track.Cover) Artwork.Refresh(LargeCover);
+        else if (Artwork.TrySnapshot(MiniCover, track.Cover, out var snapshot)) Artwork.Seed(LargeCover, track.Cover, snapshot!);
         else Artwork.SetUri(LargeCover, track.Cover);
         _ = UpdateCoverBackgroundAsync(track);
     }
@@ -200,7 +202,7 @@ public sealed partial class MainWindow
         SuppressPresenterTransition();
         _fullScreen = enabled; AppWindow.SetPresenter(enabled ? AppWindowPresenterKind.FullScreen : AppWindowPresenterKind.Overlapped);
         FullScreenIcon.Glyph = enabled ? "\uE73F" : "\uE740";
-        ToolTipService.SetToolTip(FullScreenButton, enabled ? "退出全屏" : "全屏");
+        SetFloatingToolTip(FullScreenButton, enabled ? "退出全屏" : "全屏");
         AutomationProperties.SetName(FullScreenButton, enabled ? "退出全屏" : "全屏");
         UpdateWindowChrome(); UpdateLayout();
         if (!enabled && AppWindow.Presenter is OverlappedPresenter p) p.PreferredMinimumWidth = 900;
@@ -223,12 +225,12 @@ public sealed partial class MainWindow
         var modes = new[] { ("Sequential", "顺序播放", "\uE72A"), ("Reverse", "倒序播放", "\uE72B"), ("Repeat", "列表循环", "\uE8EE"), ("One", "单曲循环", "\uE8ED"), ("Shuffle", "随机播放", "\uE8B1") };
         var index = (Array.FindIndex(modes, m => m.Item1 == _playback.Mode) + 1) % modes.Length;
         var (mode, name, glyph) = modes[index]; _playback.Mode = mode; ModeIcon.Glyph = glyph;
-        ToolTipService.SetToolTip(ModeButton, name); ShowPlayerMessage(name);
+        SetFloatingToolTip(ModeButton, name); ShowPlayerMessage(name);
     }
     private void UpdateModeIcon()
     {
         var (label, glyph) = _playback.Mode switch { "Reverse" => ("倒序播放", "\uE72B"), "Repeat" => ("列表循环", "\uE8EE"), "One" => ("单曲循环", "\uE8ED"), "Shuffle" => ("随机播放", "\uE8B1"), _ => ("顺序播放", "\uE72A") };
-        ModeIcon.Glyph = glyph; ToolTipService.SetToolTip(ModeButton, label);
+        ModeIcon.Glyph = glyph; SetFloatingToolTip(ModeButton, label);
     }
     private readonly DispatcherTimer _playerNoticeTimer = new() { Interval = TimeSpan.FromSeconds(2.5) };
     private void ShowPlayerMessage(string text, InfoBarSeverity severity = InfoBarSeverity.Informational)

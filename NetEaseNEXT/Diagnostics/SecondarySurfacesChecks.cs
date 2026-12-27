@@ -78,15 +78,20 @@ public sealed partial class MainWindow
             await Record("font-reopen"); FontCombo.IsDropDownOpen = false;
 
             DownloadPath.StartBringIntoView(); await Task.Delay(200); Root.UpdateLayout();
-            if (DownloadPath.ContextFlyout is { } textContext)
+            DownloadPath.SelectAll();
+            foreach (var (name, flyout) in new[] { ("text-edit-context", DownloadPath.ContextFlyout), ("text-selection", DownloadPath.SelectionFlyout) })
             {
-                textContext.ShowAt(DownloadPath);
-                await Wait(() => textContext.SystemBackdrop is AdjustableBackdrop { NativeProfileReady: true });
-                check("Built-in text editing context menu has native acrylic", textContext.SystemBackdrop is AdjustableBackdrop { Kind: "Acrylic" }, null);
-                await Record("text-edit-context"); textContext.Hide();
-                await Wait(() => !textContext.IsOpen); await Task.Delay(200);
+                check(name + " is available", flyout != null, null);
+                flyout!.ShowAt(DownloadPath);
+                try
+                {
+                    await Wait(() => flyout.SystemBackdrop is AdjustableBackdrop { NativeProfileReady: true });
+                    check(name + " has native acrylic", flyout.SystemBackdrop is AdjustableBackdrop { Kind: "Acrylic" }, null);
+                    await Record(name);
+                }
+                finally { flyout.Hide(); }
+                await Wait(() => !flyout.IsOpen); await Task.Delay(200);
             }
-            else check("Built-in text editing context menu is available", false, null);
             _playlistId = 101; _playlistName = "在线歌单"; await NavigateAsync("playlist");
             var track = Tracks[0];
             _restoringPlayback = true;

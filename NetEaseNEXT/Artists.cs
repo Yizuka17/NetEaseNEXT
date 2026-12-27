@@ -136,13 +136,45 @@ public sealed partial class MainWindow
         {
             var result = await _api.CallAsync("mv_url", new { id = item.Id });
             if (!Uri.TryCreate(Object(result, "data").Text("url"), UriKind.Absolute, out var uri)) { ShowError("此 MV 暂不可播放"); return; }
-            using var player = new MediaPlayer(); using var source = MediaSource.CreateFromUri(uri);
-            var resume = _playback.IsPlaying; if (resume) _playback.Toggle();
-            var video = new MediaPlayerElement { AreTransportControlsEnabled = true, Width = Math.Min(700, Root.ActualWidth - 160), Height = Math.Min(394, Root.ActualHeight - 200) }; video.SetMediaPlayer(player); player.Source = source;
-            var dialog = new ContentDialog { XamlRoot = Root.XamlRoot, Title = item.Name, Content = video, CloseButtonText = "关闭" }; _dialog = dialog;
+            if (_hidden || _exiting || _dialog != null) return;
+            using var player = new MediaPlayer();
+            using var source = MediaSource.CreateFromUri(uri);
+            var video = new MediaPlayerElement { AreTransportControlsEnabled = true };
+            var dialog = new ContentDialog
+            {
+                XamlRoot = Root.XamlRoot,
+                Title = new TextBlock { Text = item.Name, TextTrimming = TextTrimming.CharacterEllipsis, FontSize = 20 },
+                Content = video,
+                CloseButtonText = "关闭"
+            };
+            // The default 548-DIP dialog clips a 700-DIP player. Reserve space
+            // for the title, command row and padding at the current window size.
+            dialog.Resources["ContentDialogMaxWidth"] = 748d;
+            void ResizeVideo(object? sender, SizeChangedEventArgs? args)
+            {
+                var width = Math.Min(700, Root.ActualWidth - 96);
+                var height = Root.ActualHeight - 184 - 20 * _settings.TextFontSize / 14;
+                video.Width = Math.Max(0, Math.Min(width, height * 16 / 9));
+                video.Height = video.Width * 9 / 16;
+            }
+            ResizeVideo(null, null);
+            video.SetMediaPlayer(player);
+            player.Source = source;
+            var resume = _playback.IsPlaying;
+            if (resume) _playback.Toggle();
+            _dialog = dialog;
+            Root.SizeChanged += ResizeVideo;
             dialog.Opened += (_, _) => player.Play();
             try { await ShowThemedDialogAsync(dialog); }
-            finally { player.Pause(); player.Source = null; video.SetMediaPlayer(null); _dialog = null; if (resume) _playback.Toggle(); }
+            finally
+            {
+                Root.SizeChanged -= ResizeVideo;
+                player.Pause();
+                player.Source = null;
+                video.SetMediaPlayer(null);
+                _dialog = null;
+                if (resume && !_exiting) _playback.Toggle();
+            }
         }
         catch (Exception ex) { ShowError(ex.Message); }
     }
